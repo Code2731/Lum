@@ -17,6 +17,7 @@
 
 use crate::error::{LumError, Result};
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use tauri::command;
 
@@ -174,11 +175,22 @@ fn looks_like_path(s: &str) -> bool {
 pub fn apply_to_content(content: &str, search: &str, replace: &str) -> Result<(String, bool)> {
     // 새 파일 생성 케이스 — SEARCH가 비어있으면 파일 전체 REPLACE
     if search.is_empty() {
+        if !content.is_empty() {
+            return Err(LumError::AiEngine(
+                "새 파일 편집으로 기존 내용을 덮어쓸 수 없습니다".into(),
+            ));
+        }
         return Ok((replace.to_string(), false));
     }
 
     // 1. Exact match
     if let Some(pos) = content.find(search) {
+        let next = pos + content[pos..].chars().next().unwrap().len_utf8();
+        if content[next..].contains(search) {
+            return Err(LumError::AiEngine(
+                "SEARCH가 여러 위치에 일치합니다. 컨텍스트를 추가하세요".into(),
+            ));
+        }
         let mut new_content = String::with_capacity(content.len() - search.len() + replace.len());
         new_content.push_str(&content[..pos]);
         new_content.push_str(replace);
@@ -197,32 +209,40 @@ pub fn apply_to_content(content: &str, search: &str, replace: &str) -> Result<(S
     // 각 search 라인을 trim해서 비교
     let search_trimmed: Vec<&str> = search_lines.iter().map(|l| l.trim()).collect();
 
+    let mut matched = None;
     for i in 0..=content_lines.len().saturating_sub(search_lines.len()) {
         let matches = (0..search_lines.len())
             .all(|k| content_lines.get(i + k).map(|l| l.trim()) == Some(search_trimmed[k]));
         if matches {
-            // 원본 라인 인덴트 보존 — 첫 매칭 라인의 인덴트를 replace에 적용
-            let base_indent = leading_whitespace(content_lines[i]);
-            let indented_replace = reindent(replace, base_indent);
-
-            let mut new_lines: Vec<String> = Vec::with_capacity(content_lines.len());
-            new_lines.extend(content_lines[..i].iter().map(|l| l.to_string()));
-            for l in indented_replace.lines() {
-                new_lines.push(l.to_string());
+            if matched.replace(i).is_some() {
+                return Err(LumError::AiEngine(
+                    "SEARCH가 여러 위치에 일치합니다. 컨텍스트를 추가하세요".into(),
+                ));
             }
-            new_lines.extend(
-                content_lines[i + search_lines.len()..]
-                    .iter()
-                    .map(|l| l.to_string()),
-            );
-
-            let mut result = new_lines.join("\n");
-            // 원본이 개행으로 끝났으면 유지
-            if content.ends_with('\n') && !result.ends_with('\n') {
-                result.push('\n');
-            }
-            return Ok((result, true));
         }
+    }
+    if let Some(i) = matched {
+        // 원본 라인 인덴트 보존 — 첫 매칭 라인의 인덴트를 replace에 적용
+        let base_indent = leading_whitespace(content_lines[i]);
+        let indented_replace = reindent(replace, base_indent);
+
+        let mut new_lines: Vec<String> = Vec::with_capacity(content_lines.len());
+        new_lines.extend(content_lines[..i].iter().map(|l| l.to_string()));
+        for l in indented_replace.lines() {
+            new_lines.push(l.to_string());
+        }
+        new_lines.extend(
+            content_lines[i + search_lines.len()..]
+                .iter()
+                .map(|l| l.to_string()),
+        );
+
+        let mut result = new_lines.join("\n");
+        // 원본이 개행으로 끝났으면 유지
+        if content.ends_with('\n') && !result.ends_with('\n') {
+            result.push('\n');
+        }
+        return Ok((result, true));
     }
 
     Err(LumError::AiEngine(
@@ -311,7 +331,24 @@ pub async fn apply_edit_block(
     let target = safe_path(&cwd, &file)?;
 
     // 새 파일 생성 또는 기존 파일 수정
-    let existing = std::fs::read_to_string(&target).unwrap_or_default();
+    if search.is_empty() {
+        // create_new로 존재 확인과 생성을 하나의 연산으로 묶어 덮어쓰기를 막는다.
+        let mut new_file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|e| LumError::Io(format!("새 파일 생성 실패 (기존 파일은 보존): {e}")))?;
+        new_file
+            .write_all(replace.as_bytes())
+            .map_err(|e| LumError::Io(e.to_string()))?;
+        return Ok(ApplyResult {
+            file,
+            applied: true,
+            reason: None,
+            fuzzy: false,
+        });
+    }
+    let existing = std::fs::read_to_string(&target).map_err(|e| LumError::Io(e.to_string()))?;
     let (new_content, fuzzy) = apply_to_content(&existing, &search, &replace)?;
 
     // 부모 디렉토리 자동 생성
@@ -430,6 +467,51 @@ bar
         assert!(!fuzzy);
         assert!(new.contains("let x = 2;"));
         assert!(!new.contains("let x = 1;"));
+    }
+
+    #[test]
+    fn apply_빈_search_기존_내용_보호() {
+        assert!(apply_to_content("original", "", "replacement").is_err());
+    }
+
+    #[test]
+    fn apply_중복_exact_및_fuzzy_거부() {
+        assert!(apply_to_content("값=1;\n값=1;", "값=1;", "값=2;").is_err());
+        assert!(apply_to_content("\tx=1;\n  x=1;", "    x=1;", "x=2;").is_err());
+        assert!(apply_to_content("aaa", "aa", "b").is_err());
+    }
+
+    #[tokio::test]
+    async fn 새파일_편집은_빈_기존파일도_보호() {
+        let cwd = std::env::temp_dir().join(format!(
+            "lum_edit_create_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let file = cwd.join("existing.txt");
+        std::fs::write(&file, "").unwrap();
+        assert!(apply_edit_block(
+            cwd.to_string_lossy().into_owned(),
+            "existing.txt".into(),
+            "".into(),
+            "replacement".into()
+        )
+        .await
+        .is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+        assert!(apply_edit_block(
+            cwd.to_string_lossy().into_owned(),
+            "new.txt".into(),
+            "".into(),
+            "new".into()
+        )
+        .await
+        .is_ok());
+        std::fs::remove_dir_all(cwd).unwrap();
     }
 
     #[test]

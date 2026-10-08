@@ -45,7 +45,12 @@ fn now_ms() -> u64 {
 
 /// Phase 122 — reject 시 호출. AI에 "왜 잘못된 제안인지" 한 줄 분석을 요청.
 /// best-effort: 8초 안에 의미있는 응답이 안 오면 None. 80자 cap으로 컨텍스트 보호.
-async fn analyze_failure_reason(model: &str, error: &str, suggestion: &str) -> Option<String> {
+async fn analyze_failure_reason(
+    app: &tauri::AppHandle,
+    model: &str,
+    error: &str,
+    suggestion: &str,
+) -> Option<String> {
     let error_t = trim_for_prompt(error, 600);
     let suggestion_t = trim_for_prompt(suggestion, 200);
     if error_t.is_empty() || suggestion_t.is_empty() {
@@ -60,7 +65,7 @@ async fn analyze_failure_reason(model: &str, error: &str, suggestion: &str) -> O
         .ok()?;
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(8),
-        crate::commands::ai::call_xllm(&client, model, &prompt),
+        crate::commands::ai::call_xllm_observed(&client, model, &prompt, Some(app)),
     )
     .await
     .ok()?
@@ -128,7 +133,7 @@ pub async fn record_healing_decision(
     };
     let reason_fut = async {
         if decision == "reject" {
-            analyze_failure_reason(&model, error.trim(), suggestion.trim()).await
+            analyze_failure_reason(&app, &model, error.trim(), suggestion.trim()).await
         } else {
             None
         }

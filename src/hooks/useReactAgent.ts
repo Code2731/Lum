@@ -4,6 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AiBackend } from "../utils/inputRouter";
 
 export interface ReactStep {
+  run_id?: string | null;
   // file_change: 쓰기 도구 성공 시 emit — 프론트 changes 동기화 트리거.
   kind:
     | "thought"
@@ -68,7 +69,8 @@ export function getReactAgentMeta(state: ReactAgentState): ReactAgentMeta {
     return {
       title: "React Agent 대기 중",
       badges: ["먼저 goal 입력", "다음 계획/실행", "마지막 변경 검토"],
-      helper: "코드 작업 goal을 시작하면 계획 수립, 실행, 변경 검토, 되돌리기 흐름으로 이어집니다.",
+      helper:
+        "코드 작업 goal을 시작하면 계획 수립, 실행, 변경 검토, 되돌리기 흐름으로 이어집니다.",
     };
   }
 
@@ -112,7 +114,11 @@ function isPlanVisibleTool(tool: string): boolean {
 function sameChanges(a: ChangeInfo[], b: ChangeInfo[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (a[i].path !== b[i].path || a[i].kind !== b[i].kind || a[i].risk !== b[i].risk) {
+    if (
+      a[i].path !== b[i].path ||
+      a[i].kind !== b[i].kind ||
+      a[i].risk !== b[i].risk
+    ) {
       return false;
     }
   }
@@ -147,20 +153,30 @@ export function useReactAgent() {
   });
 
   const unlistenRef = useRef<UnlistenFn | null>(null);
+  const generationRef = useRef(0);
+  const cancelledGenerationRef = useRef<number | null>(null);
+  const runIdRef = useRef<string | null>(null);
+  const runDoneRef = useRef<Promise<void> | null>(null);
 
   // 백엔드 react_agent_changes를 호출해 위험도 분류 포함된 최신 상태 동기화.
   // 동일 list면 setState skip — file_change 이벤트 폭주 시 패널 무의미 리렌더 차단.
-  const refreshChanges = useCallback(async () => {
-    try {
-      const list = await invoke<ChangeInfo[]>("react_agent_changes");
-      const sorted = normalizeChanges(list);
-      setState((prev) =>
-        sameChanges(prev.changes, sorted) ? prev : { ...prev, changes: sorted }
-      );
-    } catch {
-      // 백엔드 미응답 시 조용히 skip — 변경 사항 표시는 best-effort.
-    }
-  }, []);
+  const refreshChanges = useCallback(
+    async (generation = generationRef.current) => {
+      try {
+        const list = await invoke<ChangeInfo[]>("react_agent_changes");
+        if (generation !== generationRef.current) return;
+        const sorted = normalizeChanges(list);
+        setState((prev) =>
+          sameChanges(prev.changes, sorted)
+            ? prev
+            : { ...prev, changes: sorted },
+        );
+      } catch {
+        // 백엔드 미응답 시 조용히 skip — 변경 사항 표시는 best-effort.
+      }
+    },
+    [],
+  );
 
   const runInternal = useCallback(
     async (
@@ -173,6 +189,21 @@ export function useReactAgent() {
       applyConfigWhitelist?: boolean,
       planId?: string | null,
     ) => {
+      const generation = ++generationRef.current;
+      // 취소 응답이 돌아올 때까지 기다려 백엔드의 이전 실행과 겹치지 않는다.
+      await runDoneRef.current;
+      if (
+        generation !== generationRef.current ||
+        cancelledGenerationRef.current === generation
+      )
+        return;
+      let finishRun!: () => void;
+      runDoneRef.current = new Promise<void>((resolve) => {
+        finishRun = resolve;
+      });
+      let unlisten: UnlistenFn | null = null;
+      const runId = `react-${Date.now()}-${generation}-${Math.random().toString(36).slice(2)}`;
+      runIdRef.current = runId;
       // 이전 리스너 정리
       unlistenRef.current?.();
       unlistenRef.current = null;
@@ -194,47 +225,57 @@ export function useReactAgent() {
       });
 
       // react_event 리스너 등록
-      const unlisten = await listen<ReactStep>("react_event", (event) => {
-        const step = event.payload;
-        setState((prev) => {
-          if (step.kind === "answer") {
-            return {
-              ...prev,
-              status: "done",
-              answer: step.content,
-              steps: [...prev.steps, step],
-            };
-          }
-          if (step.kind === "error") {
-            return {
-              ...prev,
-              status: "error",
-              steps: [...prev.steps, step],
-            };
-          }
-          if (
-            step.kind === "action" &&
-            step.tool &&
-            prev.mode === "plan" &&
-            isPlanVisibleTool(step.tool)
-          ) {
-            const has = prev.plannedTools.includes(step.tool);
-            return {
-              ...prev,
-              steps: [...prev.steps, step],
-              plannedTools: has ? prev.plannedTools : [...prev.plannedTools, step.tool],
-            };
-          }
-          return { ...prev, steps: [...prev.steps, step] };
-        });
-        // file_change 이벤트는 백엔드 changes 동기화 트리거.
-        if (step.kind === "file_change") {
-          refreshChanges();
-        }
-      });
-      unlistenRef.current = unlisten;
-
       try {
+        unlisten = await listen<ReactStep>("react_event", (event) => {
+          if (generation !== generationRef.current) return;
+          if (cancelledGenerationRef.current === generation) return;
+          if (event.payload.run_id && event.payload.run_id !== runId) return;
+          const step = event.payload;
+          setState((prev) => {
+            if (step.kind === "answer") {
+              return {
+                ...prev,
+                status: "done",
+                answer: step.content,
+                steps: [...prev.steps, step],
+              };
+            }
+            if (step.kind === "error") {
+              return {
+                ...prev,
+                status: "error",
+                steps: [...prev.steps, step],
+              };
+            }
+            if (
+              step.kind === "action" &&
+              step.tool &&
+              prev.mode === "plan" &&
+              isPlanVisibleTool(step.tool)
+            ) {
+              const has = prev.plannedTools.includes(step.tool);
+              return {
+                ...prev,
+                steps: [...prev.steps, step],
+                plannedTools: has
+                  ? prev.plannedTools
+                  : [...prev.plannedTools, step.tool],
+              };
+            }
+            return { ...prev, steps: [...prev.steps, step] };
+          });
+          // file_change 이벤트는 백엔드 changes 동기화 트리거.
+          if (step.kind === "file_change") {
+            refreshChanges(generation);
+          }
+        });
+        if (
+          generation !== generationRef.current ||
+          cancelledGenerationRef.current === generation
+        )
+          return;
+        unlistenRef.current = unlisten;
+
         await invoke("react_agent_run", {
           goal,
           cwd,
@@ -244,31 +285,47 @@ export function useReactAgent() {
           toolWhitelist: toolWhitelist ?? null,
           applyConfigWhitelist: applyConfigWhitelist ?? false,
           planId: planId ?? null,
+          runId,
         });
+        if (
+          generation !== generationRef.current ||
+          cancelledGenerationRef.current === generation
+        )
+          return;
         setState((prev) =>
-          prev.status === "running" ? { ...prev, status: "done" } : prev
+          prev.status === "running" ? { ...prev, status: "done" } : prev,
         );
       } catch (e) {
+        if (
+          generation !== generationRef.current ||
+          cancelledGenerationRef.current === generation
+        )
+          return;
         setState((prev) => ({
           ...prev,
           status: "error",
-          steps: [
-            ...prev.steps,
-            { kind: "error", content: String(e) },
-          ],
+          steps: [...prev.steps, { kind: "error", content: String(e) }],
         }));
       } finally {
-        unlistenRef.current?.();
-        unlistenRef.current = null;
+        unlisten?.();
+        if (unlistenRef.current === unlisten) unlistenRef.current = null;
         // 종료 시점에 changes 마지막 동기화 — file_change 이벤트 race 보강.
-        await refreshChanges();
+        await refreshChanges(generation);
+        finishRun();
+        if (runIdRef.current === runId) runIdRef.current = null;
+        if (generation === generationRef.current) runDoneRef.current = null;
       }
     },
-    [refreshChanges]
+    [refreshChanges],
   );
 
   const runPlan = useCallback(
-    async (goal: string, cwd: string, backend?: AiBackend, model?: string | null) => {
+    async (
+      goal: string,
+      cwd: string,
+      backend?: AiBackend,
+      model?: string | null,
+    ) => {
       const pid = `plan-${Date.now()}`;
       await runInternal(goal, cwd, "plan", backend, model, null, false, pid);
     },
@@ -300,20 +357,27 @@ export function useReactAgent() {
   );
 
   const start = useCallback(
-    async (goal: string, cwd: string, backend?: AiBackend, model?: string | null) => {
+    async (
+      goal: string,
+      cwd: string,
+      backend?: AiBackend,
+      model?: string | null,
+    ) => {
       await runPlan(goal, cwd, backend, model);
     },
     [runPlan],
   );
 
   const cancel = useCallback(() => {
-    invoke("react_agent_cancel").catch(() => {});
+    cancelledGenerationRef.current = generationRef.current;
+    if (runIdRef.current)
+      invoke("react_agent_cancel", { runId: runIdRef.current }).catch(() => {});
     setState((prev) => ({ ...prev, status: "cancelled" }));
     unlistenRef.current?.();
     unlistenRef.current = null;
   }, []);
 
-  // 호출 후 백업이 폐기되므로 changes는 빈 배열로 클리어.
+  // 복원 실패 항목은 재시도할 수 있도록 변경 목록에 남긴다.
   const undo = useCallback(async () => {
     setState((prev) => ({ ...prev, undoing: true }));
     try {
@@ -322,8 +386,9 @@ export function useReactAgent() {
         ...prev,
         undoing: false,
         undoReport: report,
-        changes: [],
+        changes: report.errors.length > 0 ? prev.changes : [],
       }));
+      if (report.errors.length > 0) await refreshChanges();
       return report;
     } catch (e) {
       setState((prev) => ({
@@ -333,10 +398,12 @@ export function useReactAgent() {
       }));
       throw e;
     }
-  }, []);
+  }, [refreshChanges]);
 
   const reset = useCallback(() => {
-    invoke("react_agent_cancel").catch(() => {});
+    ++generationRef.current;
+    if (runIdRef.current)
+      invoke("react_agent_cancel", { runId: runIdRef.current }).catch(() => {});
     unlistenRef.current?.();
     unlistenRef.current = null;
     setState({

@@ -1,11 +1,15 @@
-use crate::commands::ai::call_xllm;
+use crate::commands::ai::call_xllm_observed;
 use crate::error::{LumError, Result};
 use serde::Serialize;
 use std::process::Command;
 
 /// git diff --cached 를 가져와 xLLM으로 커밋 메시지 생성
 #[tauri::command]
-pub async fn generate_commit_message(repo_path: String, model: String) -> Result<String> {
+pub async fn generate_commit_message(
+    app: tauri::AppHandle,
+    repo_path: String,
+    model: String,
+) -> Result<String> {
     let dir = if repo_path.trim().is_empty() {
         crate::platform::home_dir()
     } else {
@@ -53,7 +57,7 @@ pub async fn generate_commit_message(repo_path: String, model: String) -> Result
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .unwrap_or_default();
-    let msg = call_xllm(&client, &model, &prompt).await?;
+    let msg = call_xllm_observed(&client, &model, &prompt, Some(&app)).await?;
     Ok(msg.trim().to_string())
 }
 
@@ -67,6 +71,7 @@ pub struct FileDiffReview {
 /// git diff(staged 또는 unstaged)를 AI로 파일별 리스크 분석
 #[tauri::command]
 pub async fn analyze_diff(
+    app: tauri::AppHandle,
     repo_path: String,
     staged: bool,
     model: String,
@@ -129,7 +134,7 @@ risk 기준:\n\
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .unwrap_or_default();
-    let raw = call_xllm(&client, &model, &prompt).await?;
+    let raw = call_xllm_observed(&client, &model, &prompt, Some(&app)).await?;
 
     let mut reviews: Vec<FileDiffReview> = raw.lines().filter_map(parse_review_line).collect();
 

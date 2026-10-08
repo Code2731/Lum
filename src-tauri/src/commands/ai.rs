@@ -43,11 +43,21 @@ pub struct AiRouteEvent {
 /// loopback(127.x / localhost / ::1)이면 false, 그 외 호스트면 true.
 /// MVP — LAN(192.168.x 등)은 "online"으로 분류해 보수적으로 표시.
 fn is_remote_url(url: &str) -> bool {
-    let lower = url.to_lowercase();
-    !(lower.contains("://localhost")
-        || lower.contains("://127.")
-        || lower.contains("://0.0.0.0")
-        || lower.contains("://[::1]"))
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return true;
+    };
+    let Some(host) = url.host_str() else {
+        return true;
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return false;
+    }
+    match host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+        Ok(ip) => {
+            !(ip.is_loopback() || ip == std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+        }
+        Err(_) => true,
+    }
 }
 
 fn now_ms() -> u64 {
@@ -76,6 +86,44 @@ fn emit_route(
             ts_ms: now_ms(),
         },
     );
+}
+
+// 요청이 오류나 취소로 종료돼도 외부 호출 기록을 빠뜨리지 않는다.
+struct NonstreamRoute<'a> {
+    sink: Box<dyn Fn(AiRouteEvent) + Send + Sync + 'a>,
+    event: AiRouteEvent,
+    started: std::time::Instant,
+}
+
+impl Drop for NonstreamRoute<'_> {
+    fn drop(&mut self) {
+        let mut event = self.event.clone();
+        event.latency_ms = self.started.elapsed().as_millis() as u64;
+        (self.sink)(event);
+    }
+}
+
+fn observe_nonstream<'a>(
+    app: Option<&'a tauri::AppHandle>,
+    backend: &'static str,
+    online: bool,
+    model: Option<String>,
+    prompt: &str,
+) -> Option<NonstreamRoute<'a>> {
+    app.map(|app| NonstreamRoute {
+        sink: Box::new(move |event| {
+            let _ = app.emit(AI_ROUTE_EVENT, event);
+        }),
+        event: AiRouteEvent {
+            backend,
+            online,
+            model,
+            prompt_chars: prompt.chars().count(),
+            latency_ms: 0,
+            ts_ms: now_ms(),
+        },
+        started: std::time::Instant::now(),
+    })
 }
 
 fn local_embed_unavailable_message() -> String {
@@ -451,7 +499,10 @@ async fn try_embedded_inference_stream(
 }
 
 /// Ollama가 설정돼있으면 단일 응답 — 미설정이면 None (HTTP 폴백 계속 진행).
-async fn try_ollama_once(prompt: &str) -> Option<Result<String>> {
+async fn try_ollama_once_observed(
+    prompt: &str,
+    app: Option<&tauri::AppHandle>,
+) -> Option<Result<String>> {
     let config = load_config().ok()?;
     let model = config
         .ollama_model
@@ -459,6 +510,13 @@ async fn try_ollama_once(prompt: &str) -> Option<Result<String>> {
         .filter(|s| !s.is_empty())?
         .clone();
     let base_url = config.ollama_url();
+    let _route = observe_nonstream(
+        app,
+        "ollama",
+        is_remote_url(&base_url),
+        Some(model.clone()),
+        prompt,
+    );
     Some(crate::commands::ollama::ollama_once(prompt, &model, &base_url).await)
 }
 
@@ -491,20 +549,25 @@ pub async fn call_ai(
         None => try_embedded_inference(prompt, &[]).await,
     };
     if let Some(result) = embedded_result {
+        let _route = observe_nonstream(app, "embedded", false, embedded_loaded_key(), prompt);
         return result;
     }
-    if let Some(result) = try_ollama_once(prompt).await {
+    if let Some(result) = try_ollama_once_observed(prompt, app).await {
         return result;
     }
     if model.starts_with("gemini") {
-        call_gemini(client, model, prompt, None).await
+        call_gemini_observed(client, model, prompt, None, app).await
     } else {
-        call_xllm(client, model, prompt).await
+        call_xllm_http_observed(client, prompt, app).await
     }
 }
 
 /// xLLM HTTP 단일 응답 호출. (fallback 없음)
-async fn call_xllm_http(client: &reqwest::Client, prompt: &str) -> Result<String> {
+async fn call_xllm_http_observed(
+    client: &reqwest::Client,
+    prompt: &str,
+    app: Option<&tauri::AppHandle>,
+) -> Result<String> {
     let config = load_config()?;
     let candidate_urls = config.xllm_url_candidates();
 
@@ -512,6 +575,13 @@ async fn call_xllm_http(client: &reqwest::Client, prompt: &str) -> Result<String
     let total = candidate_urls.len();
 
     for (idx, base_url) in candidate_urls.iter().enumerate() {
+        let _route = observe_nonstream(
+            app,
+            "xllm",
+            is_remote_url(base_url),
+            config.coding_model.clone(),
+            prompt,
+        );
         match call_xllm_http_once(client, &config, base_url, prompt).await {
             Ok(v) => return Ok(v),
             Err(err) if is_network_error(&err) && idx + 1 < total => {
@@ -615,13 +685,23 @@ async fn call_xllm_http_once(
 
 /// xLLM 단일 응답 호출 (기존 호환). embedded → Ollama → xLLM HTTP.
 pub async fn call_xllm(client: &reqwest::Client, _model: &str, prompt: &str) -> Result<String> {
+    call_xllm_observed(client, _model, prompt, None).await
+}
+
+pub async fn call_xllm_observed(
+    client: &reqwest::Client,
+    _model: &str,
+    prompt: &str,
+    app: Option<&tauri::AppHandle>,
+) -> Result<String> {
     if let Some(result) = try_embedded_inference(prompt, &[]).await {
+        let _route = observe_nonstream(app, "embedded", false, embedded_loaded_key(), prompt);
         return result;
     }
-    if let Some(result) = try_ollama_once(prompt).await {
+    if let Some(result) = try_ollama_once_observed(prompt, app).await {
         return result;
     }
-    call_xllm_http(client, prompt).await
+    call_xllm_http_observed(client, prompt, app).await
 }
 
 /// backend 강제 단일 응답 호출.
@@ -635,7 +715,7 @@ pub async fn call_ai_with_backend(
     backend: Option<&str>,
 ) -> Result<String> {
     let Some(raw) = backend else {
-        return call_ai(client, model, prompt, None).await;
+        return call_ai(client, model, prompt, app).await;
     };
     let forced = raw.trim().to_lowercase();
     match forced.as_str() {
@@ -645,17 +725,19 @@ pub async fn call_ai_with_backend(
                 None => try_embedded_inference(prompt, &[]).await,
             };
             if let Some(result) = embedded_result {
+                let _route =
+                    observe_nonstream(app, "embedded", false, embedded_loaded_key(), prompt);
                 return result;
             }
             Err(LumError::AiEngine(local_embed_not_ready_message()))
         }
         "ollama" => {
-            if let Some(result) = try_ollama_once(prompt).await {
+            if let Some(result) = try_ollama_once_observed(prompt, app).await {
                 return result;
             }
             Err(LumError::AiEngine(backend_not_ready_message("Ollama")))
         }
-        "xllm" | "sglang" => call_xllm_http(client, prompt).await,
+        "xllm" | "sglang" => call_xllm_http_observed(client, prompt, app).await,
         "gemini" | "cloud" => {
             if !model.starts_with("gemini") {
                 return Err(LumError::Config(
@@ -663,7 +745,7 @@ pub async fn call_ai_with_backend(
                         .to_string(),
                 ));
             }
-            call_gemini(client, model, prompt, None).await
+            call_gemini_observed(client, model, prompt, None, app).await
         }
         _ => Err(LumError::Config(format!(
             "지원하지 않는 backend: {} (local|ollama|xllm|sglang|gemini)",
@@ -845,6 +927,63 @@ async fn call_compat_stream_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nonstream_종료_및_취소_기록은_한번만_발생() {
+        let events = std::sync::Mutex::new(Vec::new());
+        {
+            let _route = NonstreamRoute {
+                sink: Box::new(|event| events.lock().unwrap().push(event)),
+                event: AiRouteEvent {
+                    backend: "gemini",
+                    online: true,
+                    model: Some("gemini-test".into()),
+                    prompt_chars: 4,
+                    latency_ms: 0,
+                    ts_ms: now_ms(),
+                },
+                started: std::time::Instant::now(),
+            };
+            assert!(events.lock().unwrap().is_empty());
+        }
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(events[0].online);
+        assert_eq!(events[0].backend, "gemini");
+    }
+
+    #[tokio::test]
+    async fn nonstream_future_취소시에도_클라우드_기록_보존() {
+        let events = std::sync::Mutex::new(Vec::new());
+        let future = async {
+            let _route = NonstreamRoute {
+                sink: Box::new(|event| events.lock().unwrap().push(event)),
+                event: AiRouteEvent {
+                    backend: "gemini",
+                    online: true,
+                    model: None,
+                    prompt_chars: 1,
+                    latency_ms: 0,
+                    ts_ms: now_ms(),
+                },
+                started: std::time::Instant::now(),
+            };
+            std::future::pending::<()>().await;
+        };
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(10), future)
+                .await
+                .is_err()
+        );
+        assert_eq!(events.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn 로컬처럼_보이는_외부호스트는_online() {
+        assert!(is_remote_url("https://localhost.example.com"));
+        assert!(is_remote_url("https://127.0.0.1.example.com"));
+        assert!(is_remote_url("https://localhost@external.example.com"));
+    }
 
     fn config_with(f: impl FnOnce(&mut AppConfig)) -> AppConfig {
         let mut c = AppConfig::default();
@@ -1225,6 +1364,16 @@ async fn call_gemini(
     prompt: &str,
     image_base64: Option<&str>,
 ) -> Result<String> {
+    call_gemini_observed(client, model, prompt, image_base64, None).await
+}
+
+async fn call_gemini_observed(
+    client: &reqwest::Client,
+    model: &str,
+    prompt: &str,
+    image_base64: Option<&str>,
+    app: Option<&tauri::AppHandle>,
+) -> Result<String> {
     let config = load_config()?;
     let api_key = config.gemini_api_key.ok_or_else(|| {
         LumError::Config("Gemini API Key가 없습니다. 설정에서 입력해 주세요.".to_string())
@@ -1232,6 +1381,7 @@ async fn call_gemini(
 
     let url = format!("{}/{}:generateContent", GEMINI_BASE_URL, model);
     let body = build_gemini_body(prompt, image_base64);
+    let _route = observe_nonstream(app, "gemini", true, Some(model.to_string()), prompt);
 
     let res_json: serde_json::Value = client
         .post(&url)
@@ -1268,7 +1418,14 @@ pub async fn generate_ai_command(
     let full_prompt = format!("Context: {}\nRequest: {}", context, prompt);
 
     if model.starts_with("gemini") {
-        call_gemini(&client, &model, &full_prompt, image_data.as_deref()).await
+        call_gemini_observed(
+            &client,
+            &model,
+            &full_prompt,
+            image_data.as_deref(),
+            Some(&app),
+        )
+        .await
     } else {
         call_ai(&client, &model, &full_prompt, Some(&app)).await
     }
@@ -1594,6 +1751,7 @@ pub async fn analyze_error(
 /// 시각적 목표 달성 검증 (Gemini 멀티모달 전용)
 #[command]
 pub async fn verify_vision_goal(
+    app: tauri::AppHandle,
     goal: String,
     screenshot_base64: String,
     model: String,
@@ -1627,7 +1785,14 @@ pub async fn verify_vision_goal(
         goal, iteration
     );
 
-    let raw = call_gemini(&client, &model, &prompt, Some(&screenshot_base64)).await?;
+    let raw = call_gemini_observed(
+        &client,
+        &model,
+        &prompt,
+        Some(&screenshot_base64),
+        Some(&app),
+    )
+    .await?;
 
     let json_str = raw
         .trim()
@@ -1642,7 +1807,11 @@ pub async fn verify_vision_goal(
 
 /// 커맨드 설명 — ? prefix 입력 시 AI가 역할·옵션·주의사항을 한국어로 설명
 #[command]
-pub async fn explain_command(command: String, model: String) -> Result<String> {
+pub async fn explain_command(
+    app: tauri::AppHandle,
+    command: String,
+    model: String,
+) -> Result<String> {
     let config = load_config()?;
     let prompt = format!(
         "다음 터미널 커맨드를 초보자도 이해할 수 있도록 한국어로 설명하세요.\n\
@@ -1659,7 +1828,7 @@ pub async fn explain_command(command: String, model: String) -> Result<String> {
         .build()
         .unwrap_or_default();
     if !model.is_empty() && (config.xllm_base_url.is_some() || config.coding_model.is_some()) {
-        match call_xllm(&client, &model, &prompt).await {
+        match call_xllm_observed(&client, &model, &prompt, Some(&app)).await {
             Ok(r) => return Ok(r.trim().to_string()),
             Err(_) => {}
         }
@@ -1667,7 +1836,7 @@ pub async fn explain_command(command: String, model: String) -> Result<String> {
     // Gemini 폴백
     if let Some(key) = &config.gemini_api_key {
         if !key.is_empty() {
-            match call_gemini(&client, &model, &prompt, None).await {
+            match call_gemini_observed(&client, &model, &prompt, None, Some(&app)).await {
                 Ok(r) => return Ok(r.trim().to_string()),
                 Err(_) => {}
             }

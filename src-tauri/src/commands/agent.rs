@@ -1,5 +1,5 @@
 // Phase 55: Agentic Task Loop — 계획(plan) + 관찰(observe) 커맨드
-use crate::commands::ai::call_xllm;
+use crate::commands::ai::call_xllm_observed;
 use crate::error::{LumError, Result};
 use serde::{Deserialize, Serialize};
 use tauri::command;
@@ -96,7 +96,12 @@ pub fn strip_ansi(s: &str) -> String {
 /// LLM에게 태스크를 전달하고 실행 계획(AgentStep 배열)을 반환한다.
 /// 최대 8단계, 각 단계는 단일 셸 커맨드 + risk 레벨.
 #[command]
-pub async fn agent_plan(task: String, context: String, model: String) -> Result<Vec<AgentStep>> {
+pub async fn agent_plan(
+    app: tauri::AppHandle,
+    task: String,
+    context: String,
+    model: String,
+) -> Result<Vec<AgentStep>> {
     let prompt = format!(
         "당신은 터미널 에이전트입니다. 사용자의 태스크를 실행 가능한 셸 커맨드 단계로 분해하세요.\n\n\
 컨텍스트 (repo 구조 포함):\n{context}\n\n\
@@ -115,7 +120,7 @@ pub async fn agent_plan(task: String, context: String, model: String) -> Result<
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
-    let raw = call_xllm(&client, &model, &prompt).await?;
+    let raw = call_xllm_observed(&client, &model, &prompt, Some(&app)).await?;
 
     // JSON 배열 추출 후 파싱
     let json_str = extract_json_array(&raw);
@@ -133,6 +138,7 @@ pub async fn agent_plan(task: String, context: String, model: String) -> Result<
 /// 파싱 실패 시 graceful fallback으로 "done" 반환 (에러 아님).
 #[command]
 pub async fn agent_observe(
+    app: tauri::AppHandle,
     task: String,
     completed_steps: Vec<CompletedStep>,
     model: String,
@@ -181,7 +187,7 @@ JSON만 출력 (마크다운 없이):"
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
-    let raw = match call_xllm(&client, &model, &prompt).await {
+    let raw = match call_xllm_observed(&client, &model, &prompt, Some(&app)).await {
         Ok(r) => r,
         Err(_) => {
             // 네트워크/AI 오류 시 graceful fallback

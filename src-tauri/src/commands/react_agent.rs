@@ -8,6 +8,7 @@ use crate::commands::ai::call_ai_with_backend;
 use crate::commands::repo_map::build_repo_map;
 use crate::commands::test_runner::detect_test_command;
 use crate::error::{LumError, Result};
+#[cfg(not(test))]
 use crate::platform;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -196,6 +197,32 @@ async fn generate_task_plan(
 // ─── 취소 플래그 ──────────────────────────────────────────────────────────────
 
 static CANCEL_FLAG: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+static REACT_RUNNING: AtomicBool = AtomicBool::new(false);
+static REACT_RUN_ID: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn run_id_lock() -> &'static Mutex<Option<String>> {
+    REACT_RUN_ID.get_or_init(|| Mutex::new(None))
+}
+
+struct ReactRunGuard;
+impl ReactRunGuard {
+    fn acquire() -> Result<Self> {
+        REACT_RUNNING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| {
+                LumError::AiEngine(
+                    "이전 에이전트 작업이 종료 중입니다. 잠시 후 다시 실행하세요.".into(),
+                )
+            })?;
+        Ok(Self)
+    }
+}
+impl Drop for ReactRunGuard {
+    fn drop(&mut self) {
+        *run_id_lock().lock().unwrap_or_else(|e| e.into_inner()) = None;
+        REACT_RUNNING.store(false, Ordering::Release);
+    }
+}
 
 fn cancel_flag() -> &'static Arc<AtomicBool> {
     CANCEL_FLAG.get_or_init(|| Arc::new(AtomicBool::new(false)))
@@ -224,6 +251,7 @@ where
 
 #[derive(Serialize, Clone)]
 pub struct ReactEvent {
+    pub run_id: Option<String>,
     /// "thought" | "action" | "observation" | "answer" | "error" | "status"
     pub kind: String,
     pub content: String,
@@ -243,6 +271,10 @@ fn emit_event(
     let _ = app.emit(
         REACT_EVENT,
         ReactEvent {
+            run_id: run_id_lock()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
             kind: kind.to_string(),
             content: content.into(),
             tool: tool.map(|t| t.to_string()),
@@ -2732,6 +2764,14 @@ fn validate_safe_path(path: &str, cwd: &str) -> std::result::Result<PathBuf, Str
         .file_name()
         .ok_or_else(|| format!("파일명을 알 수 없습니다: {}", resolved.display()))?;
     let abs = canonical_parent.join(file_name);
+    // 마지막 파일 링크도 거부해야 부모 경계 검사로 외부 쓰기를 막을 수 있다.
+    match std::fs::symlink_metadata(&abs) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err("파일 심볼릭 링크는 수정할 수 없습니다".into());
+        }
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
 
     let cwd_canonical = cwd_canonical_for(cwd)?;
 
@@ -2748,7 +2788,7 @@ fn validate_safe_path(path: &str, cwd: &str) -> std::result::Result<PathBuf, Str
         .strip_prefix(&cwd_canonical)
         .map_err(|_| "경로 검증 내부 오류".to_string())?;
     if let Some(first) = rel.components().next() {
-        let first_str = first.as_os_str().to_string_lossy();
+        let first_str = first.as_os_str().to_string_lossy().to_ascii_lowercase();
         if FORBIDDEN_PREFIXES.iter().any(|p| first_str == *p) {
             return Err(format!("금지 경로입니다: {}", first_str));
         }
@@ -2792,6 +2832,9 @@ fn backup_lock() -> &'static Mutex<Option<ReactBackup>> {
 }
 
 fn react_backup_dir(cwd: &Path) -> Vec<PathBuf> {
+    #[cfg(test)]
+    return vec![cwd.join(".lum_react_backup")];
+    #[cfg(not(test))]
     vec![
         platform::home_dir().join(".lum_react_backup"),
         cwd.join(".lum_react_backup"),
@@ -2841,6 +2884,13 @@ fn init_react_backup(cwd: &str) {
         backup_dir,
         entries: HashMap::new(),
     });
+}
+
+fn prepare_react_backup(mode: ReactMode, cwd: &str) {
+    // 계획은 파일을 쓰지 않으므로 이전 실행의 되돌리기 상태를 유지한다.
+    if mode == ReactMode::Act {
+        init_react_backup(cwd);
+    }
 }
 
 /// 쓰기 도구가 abs_path에 변경을 가하기 직전 호출.
@@ -3029,20 +3079,35 @@ pub fn react_agent_changes() -> Vec<ChangeInfo> {
     changes
 }
 
-/// 활성 백업의 모든 변경을 되돌림. 백업 자체는 한 번 사용 후 폐기.
+/// 활성 백업의 변경을 되돌리고 성공 항목만 제거한다. 실패 원본은 재시도까지 보존.
 fn restore_react_backup() -> std::result::Result<UndoReport, String> {
     let mut guard = backup_lock().lock().unwrap();
-    let Some(backup) = guard.take() else {
+    let Some(backup) = guard.as_mut() else {
         return Err("되돌릴 변경이 없습니다 (활성 ReAct 백업 없음)".into());
     };
     let mut report = UndoReport::default();
-    let mut tracked: Vec<(&PathBuf, &BackupEntry)> = backup.entries.iter().collect();
+    let mut tracked: Vec<(PathBuf, BackupEntry)> = backup
+        .entries
+        .iter()
+        .map(|(path, entry)| (path.clone(), entry.clone()))
+        .collect();
     tracked.sort_by(|(a, _), (b, _)| a.to_string_lossy().cmp(&b.to_string_lossy()));
 
     for (abs, entry) in tracked {
+        let checked = validate_restore_path(&abs, &backup.cwd);
+        if let Err(e) = checked {
+            report.errors.push(e);
+            continue;
+        }
         match entry {
-            BackupEntry::Created => match std::fs::remove_file(abs) {
-                Ok(()) => report.removed.push(abs.display().to_string()),
+            BackupEntry::Created => match std::fs::remove_file(&abs) {
+                Ok(()) => {
+                    report.removed.push(abs.display().to_string());
+                    backup.entries.remove(&abs);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    backup.entries.remove(&abs);
+                }
                 Err(e) => report
                     .errors
                     .push(format!("{}: 삭제 실패 — {e}", abs.display())),
@@ -3058,8 +3123,11 @@ fn restore_react_backup() -> std::result::Result<UndoReport, String> {
                     }
                 };
                 let src = backup.backup_dir.join(rel);
-                match std::fs::copy(&src, abs) {
-                    Ok(_) => report.restored.push(abs.display().to_string()),
+                match std::fs::copy(&src, &abs) {
+                    Ok(_) => {
+                        report.restored.push(abs.display().to_string());
+                        backup.entries.remove(&abs);
+                    }
                     Err(e) => report
                         .errors
                         .push(format!("{}: 복원 실패 — {e}", abs.display())),
@@ -3067,8 +3135,28 @@ fn restore_react_backup() -> std::result::Result<UndoReport, String> {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&backup.backup_dir);
+    // 실패한 원본과 추적 정보는 다음 되돌리기 시도까지 보존한다.
+    if backup.entries.is_empty() {
+        let backup = guard.take().unwrap();
+        let _ = std::fs::remove_dir_all(&backup.backup_dir);
+    }
     Ok(report)
+}
+
+fn validate_restore_path(path: &Path, cwd: &Path) -> std::result::Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "복원 부모 경로 없음".to_string())?;
+    let parent = std::fs::canonicalize(parent).map_err(|e| format!("복원 경로 확인 실패: {e}"))?;
+    if !path.starts_with(cwd) || !parent.starts_with(cwd) {
+        return Err(format!("{}: cwd 경계 외 — 복원 skip", path.display()));
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(format!("{}: 링크 대상 복원 거부", path.display()));
+        }
+    }
+    Ok(())
 }
 
 /// 활성 백업의 변경 파일 목록 — 테스트 검증용. 외부 노출은 `react_agent_changes` 사용.
@@ -3210,8 +3298,14 @@ pub async fn react_agent_run(
     tool_whitelist: Option<Vec<String>>,
     apply_config_whitelist: Option<bool>,
     plan_id: Option<String>,
+    run_id: Option<String>,
 ) -> Result<()> {
-    cancel_flag().store(false, Ordering::Relaxed);
+    let _run_guard = ReactRunGuard::acquire()?;
+    {
+        let mut active = run_id_lock().lock().unwrap_or_else(|e| e.into_inner());
+        cancel_flag().store(false, Ordering::Relaxed);
+        *active = run_id;
+    }
     let react_mode = parse_mode(mode);
 
     // CWD 폴백 — 빈 문자열이면 현재 프로세스 작업 디렉토리 사용
@@ -3223,8 +3317,8 @@ pub async fn react_agent_run(
         cwd.clone()
     };
 
-    // run 시작 직전 백업 dir 초기화. 실패해도 도구는 정상 작동(undo만 불가).
-    init_react_backup(&effective_cwd);
+    // 쓰기를 허용하는 Act에서만 새 백업을 시작한다.
+    prepare_react_backup(react_mode, &effective_cwd);
 
     let mode_label = if react_mode == ReactMode::Plan {
         "plan"
@@ -3734,14 +3828,23 @@ pub async fn react_agent_run(
 }
 
 #[command]
-pub fn react_agent_cancel() {
+pub fn react_agent_cancel(run_id: Option<String>) {
+    let active = run_id_lock().lock().unwrap_or_else(|e| e.into_inner());
+    if !cancellation_matches(run_id.as_deref(), active.as_deref()) {
+        return;
+    }
     cancel_flag().store(true, Ordering::Relaxed);
 }
 
+fn cancellation_matches(request: Option<&str>, active: Option<&str>) -> bool {
+    request.is_none() || request == active
+}
+
 /// 마지막 ReAct run의 모든 쓰기 변경을 일괄 되돌림.
-/// 활성 백업이 없으면 Err. 한 번 호출하면 백업이 폐기되므로 재호출 시 noop(Err).
+/// 활성 백업이 없으면 Err. 부분 실패한 항목은 다음 호출에서 다시 복원한다.
 #[command]
 pub fn react_agent_undo() -> std::result::Result<UndoReport, String> {
+    let _run_guard = ReactRunGuard::acquire().map_err(|e| e.to_string())?;
     restore_react_backup()
 }
 
@@ -3750,6 +3853,22 @@ pub fn react_agent_undo() -> std::result::Result<UndoReport, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 취소는_현재_실행_id에만_적용() {
+        assert!(!cancellation_matches(Some("old"), Some("new")));
+        assert!(!cancellation_matches(Some("old"), None));
+        assert!(cancellation_matches(Some("current"), Some("current")));
+        assert!(cancellation_matches(None, Some("current")));
+    }
+
+    #[test]
+    fn 실행_가드는_중복_실행을_거부하고_종료시_해제() {
+        let guard = ReactRunGuard::acquire().unwrap();
+        assert!(ReactRunGuard::acquire().is_err());
+        drop(guard);
+        assert!(ReactRunGuard::acquire().is_ok());
+    }
     use std::sync::Mutex;
     static CANCEL_FLAG_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -5471,6 +5590,33 @@ fn sample() {}
     }
 
     #[test]
+    fn validate_safe_path_대소문자_금지파일() {
+        let td = TempDir::new("case_guard");
+        std::fs::write(td.path().join(".git"), "gitdir: dummy").unwrap();
+        assert!(validate_safe_path(".GIT", &td.cwd()).is_err());
+        assert!(validate_safe_path(".LUM_config.json", &td.cwd()).is_err());
+    }
+
+    #[test]
+    fn validate_safe_path_파일_링크_거부() {
+        let td = TempDir::new("file_link");
+        let original = td.path().join("original.txt");
+        let link = td.path().join("linked.txt");
+        std::fs::write(&original, "original").unwrap();
+        #[cfg(windows)]
+        let result = std::os::windows::fs::symlink_file(&original, &link);
+        #[cfg(unix)]
+        let result = std::os::unix::fs::symlink(&original, &link);
+        if let Err(e) = result {
+            // Windows에서 링크 생성 권한이 없는 테스트 환경은 별도 실행 검증이 필요하다.
+            assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+            return;
+        }
+        assert!(validate_safe_path("linked.txt", &td.cwd()).is_err());
+        assert_eq!(std::fs::read_to_string(original).unwrap(), "original");
+    }
+
+    #[test]
     fn track_pre_write_실패_경로_계산_오류() {
         let td = TempDir::new("prewrite1");
         init_react_backup(&td.cwd());
@@ -6346,12 +6492,38 @@ ANSWER: 2 + 2는 4입니다."#,
         if let Some(active) = backup {
             let _ = std::fs::remove_dir_all(active.backup_dir);
         }
+    }
 
-        if let Ok(cwd) = std::env::current_dir() {
-            for dir in react_backup_dir(&cwd) {
-                let _ = std::fs::remove_dir_all(dir);
-            }
-        }
+    #[test]
+    fn 백업_복원_실패_후_원본_보존_및_재시도() {
+        let td = TempDir::new("retry_restore");
+        let file = td.path().join("a.txt");
+        std::fs::write(&file, "original").unwrap();
+        init_react_backup(&td.cwd());
+        track_pre_write(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let first = restore_react_backup().unwrap();
+        assert_eq!(first.errors.len(), 1);
+        assert!(td.path().join(".lum_react_backup/a.txt").exists());
+        std::fs::remove_dir(&file).unwrap();
+        let retry = restore_react_backup().unwrap();
+        assert!(retry.errors.is_empty());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "original");
+        assert!(backup_lock().lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn 계획_시작은_이전_실행_백업을_보존() {
+        let td = TempDir::new("plan_backup");
+        let file = td.path().join("a.txt");
+        std::fs::write(&file, "original").unwrap();
+        prepare_react_backup(ReactMode::Act, &td.cwd());
+        track_pre_write(&file).unwrap();
+        std::fs::write(&file, "modified").unwrap();
+        prepare_react_backup(ReactMode::Plan, &td.cwd());
+        assert_eq!(restore_react_backup().unwrap().restored.len(), 1);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "original");
     }
 
     #[test]
