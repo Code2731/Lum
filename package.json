@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "gpui:dev": "node scripts/gpui-workspace.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",

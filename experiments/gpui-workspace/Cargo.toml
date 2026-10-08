@@ -1,0 +1,18 @@
+[package]
+name = "lum-gpui-workspace"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "LUM native docking and PTY workspace experiment"
+
+[dependencies]
+anyhow = "1"
+gpui-kit = "=0.7.0"
+portable-pty = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+vt100 = "0.15.2"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+
+[profile.dev]
+debug = 0
