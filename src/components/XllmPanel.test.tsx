@@ -2592,6 +2592,31 @@ function setupClipboardWriteMock() {
     }
   });
 
+  it("로드된 ISQ 모델을 선택한 모델과 동일하게 표시한다", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "embed_loaded_info") return Promise.resolve("/tmp/models/base+isq:Auto4");
+      if (cmd === "list_embed_candidates") return Promise.resolve([{
+        folder: "/tmp/models/base",
+        folder_label: "base",
+        gguf_files: [],
+        has_safetensors: true,
+      }]);
+      if (cmd === "list_lora_candidates") return Promise.resolve([]);
+      if (cmd === "recall_backend_info") return Promise.resolve({
+        requested_raw: null,
+        requested: null,
+        active: "local-cosine",
+        supported: ["local-cosine"],
+        requested_adjusted: false,
+        active_matches_requested: true,
+      });
+      return Promise.resolve({});
+    });
+
+    render(<XllmPanel onClose={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: /로드됨 \(재로드\)/ })).toBeInTheDocument();
+  });
+
   it("임베디드 로드 실패 시 객체 오류를 사람이 읽을 수 있는 메시지로 노출한다", async () => {
     invokeMock.mockReset();
     invokeMock.mockImplementation((cmd: string, args?: unknown) => {

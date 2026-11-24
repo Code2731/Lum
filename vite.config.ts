@@ -39,7 +39,7 @@ export default defineConfig(async () => ({
     globals: true,
     environment: "jsdom",
     setupFiles: "./src/test/setup.tsx",
-    exclude: ["**/node_modules/**", "**/e2e/**"],
+    exclude: ["**/node_modules/**", "**/e2e/**", "scripts/gpui-workspace.test.mjs"],
   },
   server: {
     port: 1420,

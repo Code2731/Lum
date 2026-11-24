@@ -1,0 +1,20 @@
+[package]
+name = "lum-gemma4-engine-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+default-run = "lum-gemma4-engine-check"
+
+[[bin]]
+name = "lum-gemma4-api-check"
+path = "src/compat.rs"
+
+[dependencies]
+anyhow = "1"
+dirs = "5"
+futures-util = "0.3"
+lum-model-key = { path = "../../crates/lum-model-key" }
+mistralrs = { git = "https://github.com/EricLBuehler/mistral.rs", rev = "52b3c49b2021e77bbd80bcbbbcfae534a89decd0", features = ["cuda"] }
+mistralrs-core = { git = "https://github.com/EricLBuehler/mistral.rs", rev = "52b3c49b2021e77bbd80bcbbbcfae534a89decd0" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }

@@ -5,14 +5,30 @@ edition = "2024"
 publish = false
 description = "LUM native docking and PTY workspace experiment"
 
+[features]
+embedded-ai = ["dep:lum-inference", "dep:tokio"]
+
 [dependencies]
 anyhow = "1"
+dirs = "5"
 gpui-kit = "=0.7.0"
+lum-model-key = { path = "../../crates/lum-model-key" }
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 vt100 = "0.15.2"
+vte = "=0.11.1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"], optional = true }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+lum-inference = { path = "../../crates/lum-inference", features = ["cuda"], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+lum-inference = { path = "../../crates/lum-inference", features = ["metal"], optional = true }
+
+[dev-dependencies]
+gpui-kit = { version = "=0.7.0", features = ["test-support"] }
 
 [profile.dev]
 debug = 0

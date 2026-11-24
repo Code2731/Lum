@@ -1554,12 +1554,12 @@ dependencies = [
 
 [[package]]
 name = "chacha20"
-version = "0.10.0"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f8d983286843e49675a4b7a2d174efe136dc93a18d69130dd18198a6c167601"
+checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.0",
+ "cpufeatures 0.3.1",
  "rand_core 0.10.1",
 ]
 
@@ -1973,9 +1973,9 @@ dependencies = [
 
 [[package]]
 name = "cpufeatures"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b2a41393f66f16b0823bb79094d54ac5fbd34ab292ddafb9a0456ac9f87d201"
+checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
 ]
@@ -2439,7 +2439,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bdbd1f579714e3c809ebd822c81ef148b1ceaeb3d535352afc73fd0c4c6a0017"
 dependencies = [
  "bitflags 2.11.0",
- "libloading 0.8.9",
+ "libloading 0.7.4",
  "winapi",
 ]
 
@@ -2888,7 +2888,7 @@ version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab8ecd87370524b461f8557c119c405552c396ed91fc0a8eec68679eab26f94a"
 dependencies = [
- "libloading 0.8.9",
+ "libloading 0.7.4",
 ]
 
 [[package]]
@@ -4716,7 +4716,7 @@ dependencies = [
  "bitflags 2.11.0",
  "com",
  "libc",
- "libloading 0.8.9",
+ "libloading 0.7.4",
  "thiserror 1.0.69",
  "widestring",
  "winapi",
@@ -5100,7 +5100,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.57.0",
 ]
 
 [[package]]
@@ -6397,6 +6397,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
 
 [[package]]
+name = "lum-inference"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "mistralrs",
+ "mistralrs-core",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "lum-model-key"
+version = "0.1.0"
+
+[[package]]
 name = "mac"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6697,7 +6712,7 @@ dependencies = [
 [[package]]
 name = "mistralrs"
 version = "0.8.1"
-source = "git+https://github.com/EricLBuehler/mistral.rs?branch=master#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
+source = "git+https://github.com/EricLBuehler/mistral.rs?rev=2d4ba4f16f61e5e18be085d0dd137bc95cba038a#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
 dependencies = [
  "anyhow",
  "candle-core 0.10.2",
@@ -6724,7 +6739,7 @@ dependencies = [
 [[package]]
 name = "mistralrs-audio"
 version = "0.8.1"
-source = "git+https://github.com/EricLBuehler/mistral.rs?branch=master#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
+source = "git+https://github.com/EricLBuehler/mistral.rs?rev=2d4ba4f16f61e5e18be085d0dd137bc95cba038a#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
 dependencies = [
  "anyhow",
  "apodize",
@@ -6735,7 +6750,7 @@ dependencies = [
 [[package]]
 name = "mistralrs-core"
 version = "0.8.1"
-source = "git+https://github.com/EricLBuehler/mistral.rs?branch=master#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
+source = "git+https://github.com/EricLBuehler/mistral.rs?rev=2d4ba4f16f61e5e18be085d0dd137bc95cba038a#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
 dependencies = [
  "ahash",
  "akin",
@@ -6833,7 +6848,7 @@ dependencies = [
 [[package]]
 name = "mistralrs-macros"
 version = "0.8.1"
-source = "git+https://github.com/EricLBuehler/mistral.rs?branch=master#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
+source = "git+https://github.com/EricLBuehler/mistral.rs?rev=2d4ba4f16f61e5e18be085d0dd137bc95cba038a#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
 dependencies = [
  "darling 0.23.0",
  "proc-macro2",
@@ -6844,7 +6859,7 @@ dependencies = [
 [[package]]
 name = "mistralrs-mcp"
 version = "0.8.1"
-source = "git+https://github.com/EricLBuehler/mistral.rs?branch=master#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
+source = "git+https://github.com/EricLBuehler/mistral.rs?rev=2d4ba4f16f61e5e18be085d0dd137bc95cba038a#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6864,7 +6879,7 @@ dependencies = [
 [[package]]
 name = "mistralrs-paged-attn"
 version = "0.8.1"
-source = "git+https://github.com/EricLBuehler/mistral.rs?branch=master#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
+source = "git+https://github.com/EricLBuehler/mistral.rs?rev=2d4ba4f16f61e5e18be085d0dd137bc95cba038a#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
 dependencies = [
  "anyhow",
  "candle-core 0.10.2",
@@ -6881,7 +6896,7 @@ dependencies = [
 [[package]]
 name = "mistralrs-quant"
 version = "0.8.1"
-source = "git+https://github.com/EricLBuehler/mistral.rs?branch=master#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
+source = "git+https://github.com/EricLBuehler/mistral.rs?rev=2d4ba4f16f61e5e18be085d0dd137bc95cba038a#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
 dependencies = [
  "byteorder",
  "candle-core 0.10.2",
@@ -6911,7 +6926,7 @@ dependencies = [
 [[package]]
 name = "mistralrs-vision"
 version = "0.8.1"
-source = "git+https://github.com/EricLBuehler/mistral.rs?branch=master#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
+source = "git+https://github.com/EricLBuehler/mistral.rs?rev=2d4ba4f16f61e5e18be085d0dd137bc95cba038a#2d4ba4f16f61e5e18be085d0dd137bc95cba038a"
 dependencies = [
  "candle-core 0.10.2",
  "image 0.25.10",
@@ -8820,11 +8835,11 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.1"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2e8e8bcc7961af1fdac401278c6a831614941f6164ee3bf4ce61b7edb162207"
+checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
 dependencies = [
- "chacha20 0.10.0",
+ "chacha20 0.10.2",
  "getrandom 0.4.2",
  "rand_core 0.10.1",
 ]
@@ -9582,9 +9597,9 @@ dependencies = [
 
 [[package]]
 name = "rustls-native-certs"
-version = "0.8.3"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "612460d5f7bea540c490b2b6395d8e34a953e52b491accd6c86c8164c5932a63"
+checksum = "dab5152771c58876a2146916e53e35057e1a4dfa2b9df0f0305b07f611fdea4d"
 dependencies = [
  "openssl-probe",
  "rustls-pki-types",
@@ -11133,6 +11148,8 @@ dependencies = [
  "ignore",
  "libp2p",
  "libp2p-request-response",
+ "lum-inference",
+ "lum-model-key",
  "mistralrs",
  "mistralrs-core",
  "nvml-wrapper",
@@ -12628,7 +12645,7 @@ checksum = "5ac8b6f42ead25368cf5b098aeb3dc8a1a2c05a3eee8a9a1a68c640edbfc79d9"
 dependencies = [
  "getrandom 0.4.2",
  "js-sys",
- "rand 0.10.1",
+ "rand 0.10.3",
  "serde_core",
  "wasm-bindgen",
 ]
@@ -13230,7 +13247,7 @@ dependencies = [
  "js-sys",
  "khronos-egl",
  "libc",
- "libloading 0.8.9",
+ "libloading 0.7.4",
  "log",
  "metal",
  "naga 22.1.0",

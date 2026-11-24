@@ -73,16 +73,7 @@ fn setup_bash_initfile() -> Option<String> {
 
 /// PowerShell OSC 133 훅 (Windows — spawn_pty에서 stdin 주입)
 #[cfg(windows)]
-const POWERSHELL_INIT: &str = concat!(
-    "function global:prompt {",
-    " $e=$LASTEXITCODE;",
-    " [Console]::Write(\"`e]133;D;$e`a\");",
-    " $p=(Get-Location).Path;",
-    " [Console]::Write(\"`e]7;file://$env:COMPUTERNAME/$($p.Replace('\\','/'))`a\");",
-    " [Console]::Write(\"`e]133;A`a\");",
-    " \"PS $p> \"",
-    " }\r\n"
-);
+const POWERSHELL_INIT: &str = include_str!("powershell_init.ps1");
 use crate::commands::scip;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -259,7 +250,8 @@ pub async fn spawn_pty(
         let sn = shell_name.to_lowercase();
         let sn_stem = sn.strip_suffix(".exe").unwrap_or(&sn);
         if sn_stem == "pwsh" || sn_stem == "powershell" {
-            let _ = write_tx.send(POWERSHELL_INIT.as_bytes().to_vec());
+            let init = format!("{}\r\n", POWERSHELL_INIT.trim_end());
+            let _ = write_tx.send(init.into_bytes());
         }
     }
 

@@ -9,81 +9,7 @@ use serde::Serialize;
 use tauri::Emitter;
 
 #[cfg(feature = "embedded-ai")]
-#[derive(Debug, Clone)]
-enum ParsedEmbedKey {
-    Gguf {
-        model_dir: String,
-        gguf_file: String,
-    },
-    Lora {
-        model_dir: String,
-        gguf_file: String,
-        lora_adapter: String,
-    },
-    Isq {
-        model_path: String,
-        isq_type: String,
-    },
-}
-
-#[cfg(feature = "embedded-ai")]
-impl ParsedEmbedKey {
-    /// 저장된 키 문자열을 로드 방식으로 복원한다.
-    /// - `{model_dir}/{gguf}+lora:{lora_adapter}`
-    /// - `{model_dir}/{gguf}+isq:{isq}`
-    /// - `{model_dir}/{gguf}`
-    fn parse(raw: &str) -> Option<Self> {
-        let key = raw.trim();
-        if key.is_empty() {
-            return None;
-        }
-
-        if let Some((base, lora_adapter)) = key.split_once("+lora:") {
-            let (model_dir, gguf_file) = split_model_file(base)?;
-            if lora_adapter.trim().is_empty() || gguf_file.trim().is_empty() {
-                return None;
-            }
-            return Some(Self::Lora {
-                model_dir,
-                gguf_file,
-                lora_adapter: lora_adapter.trim().to_string(),
-            });
-        }
-
-        if let Some((base, isq_type)) = key.split_once("+isq:") {
-            if isq_type.trim().is_empty() {
-                return None;
-            }
-            return Some(Self::Isq {
-                model_path: base.trim().to_string(),
-                isq_type: isq_type.trim().to_string(),
-            });
-        }
-
-        let (model_dir, gguf_file) = split_model_file(key)?;
-        Some(Self::Gguf {
-            model_dir,
-            gguf_file,
-        })
-    }
-}
-
-#[cfg(feature = "embedded-ai")]
-fn split_model_file(model_ref: &str) -> Option<(String, String)> {
-    let slash = model_ref.rfind('/');
-    let backslash = model_ref.rfind('\\');
-    let idx = slash.max(backslash)?;
-    if idx + 1 >= model_ref.len() {
-        return None;
-    }
-    let model_dir = model_ref[..idx].trim().to_string();
-    let gguf_file = model_ref[idx + 1..].trim().to_string();
-    if model_dir.is_empty() || gguf_file.is_empty() {
-        None
-    } else {
-        Some((model_dir, gguf_file))
-    }
-}
+use lum_model_key::ModelKey as ParsedEmbedKey;
 
 #[cfg(feature = "embedded-ai")]
 fn save_last_embed_key(key: &str) {
@@ -489,30 +415,7 @@ pub async fn embed_load_lora(
 /// "Q4K" 등 → `IsqSetting::Specific(IsqType)`.
 #[cfg(feature = "embedded-ai")]
 fn parse_isq_setting(s: &str) -> Result<mistralrs::IsqSetting, String> {
-    use mistralrs::{IsqBits, IsqSetting, IsqType};
-    match s {
-        // Auto — 플랫폼 최적 (CUDA: Q*K, Metal: AFQ*)
-        "Auto2" => Ok(IsqSetting::Auto(IsqBits::Two)),
-        "Auto3" => Ok(IsqSetting::Auto(IsqBits::Three)),
-        "Auto4" => Ok(IsqSetting::Auto(IsqBits::Four)),
-        "Auto5" => Ok(IsqSetting::Auto(IsqBits::Five)),
-        "Auto6" => Ok(IsqSetting::Auto(IsqBits::Six)),
-        "Auto8" => Ok(IsqSetting::Auto(IsqBits::Eight)),
-        // GGUF 호환 Q*K
-        "Q2K" => Ok(IsqSetting::Specific(IsqType::Q2K)),
-        "Q3K" => Ok(IsqSetting::Specific(IsqType::Q3K)),
-        "Q4_0" => Ok(IsqSetting::Specific(IsqType::Q4_0)),
-        "Q4K" | "Q4_K_M" => Ok(IsqSetting::Specific(IsqType::Q4K)),
-        "Q5_0" => Ok(IsqSetting::Specific(IsqType::Q5_0)),
-        "Q5K" | "Q5_K_M" => Ok(IsqSetting::Specific(IsqType::Q5K)),
-        "Q6K" | "Q6_K" => Ok(IsqSetting::Specific(IsqType::Q6K)),
-        "Q8_0" => Ok(IsqSetting::Specific(IsqType::Q8_0)),
-        "Q8K" => Ok(IsqSetting::Specific(IsqType::Q8K)),
-        // HyperQuant — GGUF Q4보다 정밀
-        "HQQ4" => Ok(IsqSetting::Specific(IsqType::HQQ4)),
-        "HQQ8" => Ok(IsqSetting::Specific(IsqType::HQQ8)),
-        other => Err(format!("알 수 없는 ISQ 타입: {other}")),
-    }
+    lum_inference::parse_isq_setting(s)
 }
 
 /// BF16 safetensors 폴더를 ISQ 양자화해서 로드.

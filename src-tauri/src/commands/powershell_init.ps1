@@ -1,0 +1,1 @@
+function global:prompt { $e=$LASTEXITCODE; $esc=[char]27; $bell=[char]7; [Console]::Write("${esc}]133;D;$e$bell"); $p=(Get-Location).Path; [Console]::Write("${esc}]7;file://$env:COMPUTERNAME/$($p.Replace('\','/'))$bell"); [Console]::Write("${esc}]133;A$bell"); "PS $p> " }
