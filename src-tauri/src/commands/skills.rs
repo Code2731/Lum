@@ -610,29 +610,32 @@ pub async fn skill_search(query: String, limit: Option<usize>) -> Result<Vec<Ski
 /// Phase 132: agentskills 스타일 SKILL.md URL import.
 #[tauri::command]
 pub async fn skill_import_url(url: String) -> Result<Skill> {
-    let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return Err(LumError::Config("url 비어있음".into()));
-    }
-    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-        return Err(LumError::Config("http(s) URL만 지원합니다".into()));
-    }
+    // 메타데이터 엔드포인트/비 http(s) 스킴 차단(SSRF) — 저장 URL 검증과 동일 정책.
+    let trimmed = crate::commands::config::validate_ai_base_url(&url).map_err(LumError::Config)?;
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
-    let body = client
-        .get(trimmed)
+    let response = client
+        .get(&trimmed)
         .send()
         .await
-        .map_err(|e| LumError::Network(format!("URL fetch 실패: {}", e)))?
+        .map_err(|e| LumError::Network(format!("URL fetch 실패: {}", e)))?;
+    if let Some(len) = response.content_length() {
+        if len > 1_000_000 {
+            return Err(LumError::Config(format!(
+                "SKILL.md가 너무 큽니다 ({len} bytes, 상한 1MB)"
+            )));
+        }
+    }
+    let body = response
         .text()
         .await
         .map_err(|e| LumError::Network(format!("응답 본문 읽기 실패: {}", e)))?;
 
-    let skill = parse_skill_md(&body, Some(trimmed));
+    let skill = parse_skill_md(&body, Some(&trimmed));
     save_skill_impl(skill)
 }
 

@@ -1,9 +1,21 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-/// 홈 디렉토리를 못 찾으면 현재 디렉토리로 폴백 (dirs가 None을 반환하는 경우 방어)
+/// 홈 디렉토리 해석. 실패 시 CWD에 비밀/설정을 떨어뜨리지 않도록
+/// OS data 디렉터리 → 임시 디렉터리 순으로 폴백한다.
 pub fn home_dir() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    if let Some(home) = dirs::home_dir() {
+        return home;
+    }
+    if let Some(data) = dirs::data_local_dir() {
+        return data.join("lum");
+    }
+    let fallback = std::env::temp_dir().join("lum-home");
+    eprintln!(
+        "home_dir 해석 실패 — 임시 경로를 사용합니다: {}",
+        fallback.display()
+    );
+    fallback
 }
 
 /// TabbyAPI 기본 모델 경로 ~/tabby/models

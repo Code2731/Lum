@@ -8,7 +8,7 @@ use libp2p::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tauri::Emitter;
 
 #[derive(NetworkBehaviour)]
@@ -150,13 +150,13 @@ pub async fn start_p2p_node(handle: tauri::AppHandle) -> Result<String, String> 
                                 },
                             );
                         } else {
-                            handle.emit("peer-status-updated", msg).unwrap();
+                            let _ = handle.emit("peer-status-updated", msg);
                         }
                     }
                 }
                 SwarmEvent::Behaviour(LumBehaviourEvent::Mdns(mdns::Event::Discovered(list))) => {
                     for (peer_id, _multiaddr) in list {
-                        handle.emit("peer-discovered", peer_id.to_string()).unwrap();
+                        let _ = handle.emit("peer-discovered", peer_id.to_string());
                     }
                 }
                 _ => {}
@@ -190,35 +190,29 @@ fn search_local_index(embedding: &[f32], limit: usize) -> Vec<String> {
 
 #[tauri::command]
 pub fn list_peers() -> Vec<String> {
-    vec![
-        "LUM-Node-Alpha (mDNS discovered)".to_string(),
-        "LUM-Worker-01 (Remote via TCP)".to_string(),
-    ]
+    // 실제 mDNS 발견 peer는 이벤트로만 전달된다. 가짜 peer를 반환해
+    // 기능이 동작하는 것처럼 보이게 하던 동작을 제거했다.
+    Vec::new()
 }
 
 #[tauri::command]
-pub async fn send_swarm_task(peer_id_str: String, task: String) -> Result<String, String> {
-    Ok(format!(
-        "Task successfully delegated to {}. Content: {}",
-        peer_id_str, task
-    ))
+pub async fn send_swarm_task(_peer_id_str: String, _task: String) -> Result<String, String> {
+    Err(
+        "P2P 작업 위임은 아직 구현되지 않았습니다 (현재는 mDNS 발견/RAG 결과 수신만 지원)."
+            .to_string(),
+    )
 }
 
 #[tauri::command]
 pub async fn delegate_swarm_task(
-    peer_id_str: String,
+    _peer_id_str: String,
     _task_type: String,
     _payload: String,
 ) -> Result<String, String> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis();
-    let task_id = format!("task-{}", now);
-    Ok(format!(
-        "Task {} sent to swarm peer {}.",
-        task_id, peer_id_str
-    ))
+    Err(
+        "P2P 작업 위임은 아직 구현되지 않았습니다 (현재는 mDNS 발견/RAG 결과 수신만 지원)."
+            .to_string(),
+    )
 }
 
 #[cfg(test)]

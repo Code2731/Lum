@@ -113,6 +113,13 @@ pub async fn record_healing_decision(
         )));
     }
 
+    // 저장/외부 전송 전에 시크릿 마스킹 — 터미널 출력에 섞인 토큰/키가
+    // 홈 디렉터리에 영구 보존되거나 xLLM으로 나가는 것을 막는다.
+    let error = crate::commands::ai::redact_secrets(&error);
+    let analysis = crate::commands::ai::redact_secrets(&analysis);
+    let suggestion = crate::commands::ai::redact_secrets(&suggestion);
+    let applied_command = applied_command.map(|c| crate::commands::ai::redact_secrets(&c));
+
     // Phase 118 embedding + Phase 122 reject reason을 병렬로 호출(둘 다 네트워크 호출이라
     // 직렬 실행 시 wall time 두 배). 둘 다 best-effort — 실패해도 record는 저장.
     let client = reqwest::Client::builder()
@@ -241,11 +248,16 @@ const CHATML_SYSTEM: &str = "당신은 터미널 자동 치유 어시스턴트�
 
 /// 단일 record를 ChatML messages 배열로 변환. approve만 학습용으로 적합.
 fn record_to_chatml(rec: &HealingRecord) -> serde_json::Value {
-    let user = format!("Error:\n{}", rec.error.trim());
-    let assistant = if rec.analysis.trim().is_empty() {
-        rec.suggestion.clone()
+    let user = format!(
+        "Error:\n{}",
+        crate::commands::ai::redact_secrets(rec.error.trim())
+    );
+    let analysis = crate::commands::ai::redact_secrets(rec.analysis.trim());
+    let suggestion = crate::commands::ai::redact_secrets(rec.suggestion.trim());
+    let assistant = if analysis.is_empty() {
+        suggestion
     } else {
-        format!("{}\n\n{}", rec.suggestion.trim(), rec.analysis.trim())
+        format!("{suggestion}\n\n{analysis}")
     };
     serde_json::json!({
         "messages": [
@@ -280,7 +292,17 @@ pub fn export_healing_dataset(
     match format.as_str() {
         "jsonl" => {
             for rec in &records {
-                let line = serde_json::to_string(rec).map_err(|e| LumError::Io(e.to_string()))?;
+                // 기존에 저장된(마스킹 전) record도 export 시점에 다시 마스킹.
+                let mut sanitized = rec.clone();
+                sanitized.error = crate::commands::ai::redact_secrets(&rec.error);
+                sanitized.analysis = crate::commands::ai::redact_secrets(&rec.analysis);
+                sanitized.suggestion = crate::commands::ai::redact_secrets(&rec.suggestion);
+                sanitized.applied_command = rec
+                    .applied_command
+                    .as_ref()
+                    .map(|c| crate::commands::ai::redact_secrets(c));
+                let line =
+                    serde_json::to_string(&sanitized).map_err(|e| LumError::Io(e.to_string()))?;
                 buf.push_str(&line);
                 buf.push('\n');
                 count += 1;

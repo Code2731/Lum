@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{command, AppHandle, Emitter, Manager};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -765,6 +765,15 @@ async fn run_tool(
     if !is_whitelisted_in_act(mode, tool, tool_whitelist) {
         return format!("Act 모드 차단: '{tool}' 도구는 승인된 화이트리스트에 없습니다.");
     }
+    // MCP는 서버/도구 단위 화이트리스트까지 추가 검사 — "mcp" 승인 하나로
+    // 모든 서버의 모든 도구가 열리지 않게 한다.
+    if tool == "mcp" && !is_mcp_call_allowed(mode, args, tool_whitelist) {
+        let server = args["server"].as_str().unwrap_or("?");
+        let mcp_tool = args["tool"].as_str().unwrap_or("?");
+        return format!(
+            "Act 모드 차단: MCP 도구 '{server}/{mcp_tool}'는 승인된 화이트리스트에 없습니다."
+        );
+    }
 
     let result = match tool {
         "shell" => {
@@ -912,11 +921,51 @@ fn is_whitelisted_in_act(mode: ReactMode, tool: &str, whitelist: Option<&HashSet
         return true;
     }
     match whitelist {
-        Some(set) => normalize_tool_key(tool)
-            .map(|key| set.contains(&key))
-            .unwrap_or(false),
+        Some(set) => {
+            let Some(key) = normalize_tool_key(tool) else {
+                return false;
+            };
+            if set.contains(&key) {
+                return true;
+            }
+            // 세분화된 MCP 항목(`mcp:server/tool`)이 하나라도 있으면 mcp 도구 자체는
+            // 통과시키고, 실제 server/tool 권한은 is_mcp_call_allowed가 검사한다.
+            key == "mcp" && set.iter().any(|k| k.starts_with("mcp:"))
+        }
         None => true,
     }
+}
+
+/// Act 모드에서 특정 MCP 서버/도구 호출이 화이트리스트에 있는지 검사.
+/// `"mcp"` 단독 항목은 하위 호환(모든 MCP 도구 허용), `"mcp:server/tool"`은 해당 호출만 허용.
+fn is_mcp_call_allowed(
+    mode: ReactMode,
+    args: &serde_json::Value,
+    whitelist: Option<&HashSet<String>>,
+) -> bool {
+    if mode != ReactMode::Act {
+        return true;
+    }
+    let Some(set) = whitelist else {
+        return true;
+    };
+    if set.contains("mcp") {
+        return true;
+    }
+    let server = args["server"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let tool = args["tool"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if server.is_empty() || tool.is_empty() {
+        return false;
+    }
+    set.contains(&format!("mcp:{server}/{tool}"))
 }
 
 fn should_apply_config_whitelist(apply_config_whitelist: Option<bool>) -> bool {
@@ -2922,7 +2971,7 @@ fn truncate(s: &str) -> String {
 /// 활성 백업이 있으면 이미 canonicalize된 cwd 재사용 — 매 write마다 syscall 절약.
 /// 백업 미활성(테스트) 시에만 canonicalize 호출.
 fn cwd_canonical_for(cwd: &str) -> std::result::Result<PathBuf, String> {
-    if let Some(backup) = backup_lock().lock().unwrap().as_ref() {
+    if let Some(backup) = backup_guard().as_ref() {
         if backup.cwd_input == cwd {
             return Ok(backup.cwd.clone());
         }
@@ -2988,7 +3037,7 @@ fn validate_safe_path(path: &str, cwd: &str) -> std::result::Result<PathBuf, Str
 // ─── 자동 백업 / 되돌리기 ─────────────────────────────────────────────────────
 //
 // 활성 ReAct run의 모든 쓰기 변경을 ~/.lum_react_backup 디렉터리에 디스크 백업.
-// 단순함 우선 — 마지막 1개 run만 보관 (동시 실행은 squad worktree로 격리됨).
+// run별 디렉터리 + 최근 BACKUP_RETENTION개 보관 — 새 run이 이전 run의 undo 지점을 지우지 않는다.
 // 활성 백업이 없으면 도구는 noop으로 동작 → 단위 테스트 격리 자동 확보.
 
 #[derive(Debug)]
@@ -3011,9 +3060,16 @@ enum BackupEntry {
 }
 
 static REACT_BACKUP: OnceLock<Mutex<Option<ReactBackup>>> = OnceLock::new();
+/// run별 백업 디렉터리를 최근 N개 보관 — 새 run이 이전 run의 undo 지점을 지우지 않게.
+const BACKUP_RETENTION: usize = 5;
+static BACKUP_RUN_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn backup_lock() -> &'static Mutex<Option<ReactBackup>> {
     REACT_BACKUP.get_or_init(|| Mutex::new(None))
+}
+
+fn backup_guard() -> std::sync::MutexGuard<'static, Option<ReactBackup>> {
+    backup_lock().lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn react_backup_dir(cwd: &Path) -> Vec<PathBuf> {
@@ -3027,12 +3083,53 @@ fn react_backup_dir(cwd: &Path) -> Vec<PathBuf> {
     ]
 }
 
-fn pick_react_backup_dir(cwd: &Path) -> Option<PathBuf> {
-    for dir in react_backup_dir(cwd) {
-        let _ = std::fs::remove_dir_all(&dir);
-        if std::fs::create_dir_all(&dir).is_ok() && backup_dir_is_writable(&dir) {
-            return Some(dir);
+/// `run-<ms>-<seq>` 이름에서 (ms, seq)를 파싱해 최신순 정렬 키를 만든다.
+fn run_sort_key(path: &Path) -> (u64, u64) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let rest = name.strip_prefix("run-").unwrap_or("");
+    let mut it = rest.splitn(2, '-');
+    let ms = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let seq = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    (ms, seq)
+}
+
+/// 오래된 run 백업 디렉터리를 정리하고 최근 `keep`개만 남긴다.
+fn prune_react_backup_runs(root: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut runs: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .filter(|e| e.file_name().to_string_lossy().starts_with("run-"))
+        .map(|e| e.path())
+        .collect();
+    if runs.len() <= keep {
+        return;
+    }
+    runs.sort_by_key(|p| run_sort_key(p));
+    let remove_count = runs.len() - keep;
+    for dir in runs.into_iter().take(remove_count) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// 쓰기 가능한 루트에 새 run 디렉터리를 만들고 오래된 run을 정리한다.
+fn create_react_backup_run_dir(cwd: &Path) -> Option<PathBuf> {
+    for root in react_backup_dir(cwd) {
+        if std::fs::create_dir_all(&root).is_err() {
+            continue;
         }
+        if !backup_dir_is_writable(&root) {
+            continue;
+        }
+        let seq = BACKUP_RUN_SEQ.fetch_add(1, Ordering::Relaxed);
+        let run_dir = root.join(format!("run-{}-{seq}", now_ms()));
+        if std::fs::create_dir_all(&run_dir).is_err() {
+            continue;
+        }
+        prune_react_backup_runs(&root, BACKUP_RETENTION);
+        return Some(run_dir);
     }
     None
 }
@@ -3055,15 +3152,15 @@ fn init_react_backup(cwd: &str) {
         Ok(p) => p,
         Err(_) => {
             // cwd 자체가 유효하지 않으면 백업 비활성 — 도구도 SafePath에서 막힐 것이므로 안전.
-            *backup_lock().lock().unwrap() = None;
+            *backup_guard() = None;
             return;
         }
     };
-    let Some(backup_dir) = pick_react_backup_dir(&cwd_path) else {
-        *backup_lock().lock().unwrap() = None;
+    let Some(backup_dir) = create_react_backup_run_dir(&cwd_path) else {
+        *backup_guard() = None;
         return;
     };
-    *backup_lock().lock().unwrap() = Some(ReactBackup {
+    *backup_guard() = Some(ReactBackup {
         cwd_input: cwd.to_string(),
         cwd: cwd_path,
         backup_dir,
@@ -3081,7 +3178,7 @@ fn prepare_react_backup(mode: ReactMode, cwd: &str) {
 /// 쓰기 도구가 abs_path에 변경을 가하기 직전 호출.
 /// 활성 백업이 없으면 noop. 같은 파일 두 번째부턴 백업 안 함 (첫 원본만 보존).
 fn track_pre_write(abs_path: &Path) -> std::result::Result<(), String> {
-    let mut guard = backup_lock().lock().unwrap();
+    let mut guard = backup_guard();
     let Some(backup) = guard.as_mut() else {
         return Ok(());
     };
@@ -3230,7 +3327,7 @@ pub struct ChangeInfo {
 /// 활성 백업 없으면 빈 벡터 — 프론트가 "되돌리기" 버튼 노출 결정에 사용.
 #[command]
 pub fn react_agent_changes() -> Vec<ChangeInfo> {
-    let guard = backup_lock().lock().unwrap();
+    let guard = backup_guard();
     let Some(backup) = guard.as_ref() else {
         return Vec::new();
     };
@@ -3266,7 +3363,7 @@ pub fn react_agent_changes() -> Vec<ChangeInfo> {
 
 /// 활성 백업의 변경을 되돌리고 성공 항목만 제거한다. 실패 원본은 재시도까지 보존.
 fn restore_react_backup() -> std::result::Result<UndoReport, String> {
-    let mut guard = backup_lock().lock().unwrap();
+    let mut guard = backup_guard();
     let Some(backup) = guard.as_mut() else {
         return Err("되돌릴 변경이 없습니다 (활성 ReAct 백업 없음)".into());
     };
@@ -3347,7 +3444,7 @@ fn validate_restore_path(path: &Path, cwd: &Path) -> std::result::Result<(), Str
 /// 활성 백업의 변경 파일 목록 — 테스트 검증용. 외부 노출은 `react_agent_changes` 사용.
 #[cfg(test)]
 fn list_tracked_changes() -> Vec<String> {
-    let guard = backup_lock().lock().unwrap();
+    let guard = backup_guard();
     let mut paths: Vec<String> = guard
         .as_ref()
         .map(|b| b.entries.keys().map(|p| p.display().to_string()).collect())
@@ -4213,6 +4310,50 @@ mod tests {
         assert!(normalize_tool_whitelist(None).is_none());
         assert!(normalize_tool_whitelist(Some(vec![])).is_none());
         assert!(normalize_tool_whitelist(Some(vec!["  ".into()])).is_none());
+    }
+
+    #[test]
+    fn mcp_whitelist_서버도구_세분화() {
+        let mut wl = HashSet::new();
+        wl.insert("mcp:playwright/screenshot".to_string());
+        assert!(is_whitelisted_in_act(ReactMode::Act, "mcp", Some(&wl)));
+        assert!(is_mcp_call_allowed(
+            ReactMode::Act,
+            &serde_json::json!({"server": "playwright", "tool": "screenshot"}),
+            Some(&wl)
+        ));
+        assert!(!is_mcp_call_allowed(
+            ReactMode::Act,
+            &serde_json::json!({"server": "playwright", "tool": "navigate"}),
+            Some(&wl)
+        ));
+        assert!(!is_mcp_call_allowed(
+            ReactMode::Act,
+            &serde_json::json!({"server": "filesystem", "tool": "read_file"}),
+            Some(&wl)
+        ));
+        assert!(!is_whitelisted_in_act(ReactMode::Act, "shell", Some(&wl)));
+    }
+
+    #[test]
+    fn mcp_whitelist_단독_mcp는_모두_허용() {
+        let mut wl = HashSet::new();
+        wl.insert("mcp".to_string());
+        assert!(is_mcp_call_allowed(
+            ReactMode::Act,
+            &serde_json::json!({"server": "any", "tool": "any"}),
+            Some(&wl)
+        ));
+    }
+
+    #[test]
+    fn mcp_whitelist_plan모드는_통과() {
+        let wl: HashSet<String> = HashSet::new();
+        assert!(is_mcp_call_allowed(
+            ReactMode::Plan,
+            &serde_json::json!({}),
+            Some(&wl)
+        ));
     }
 
     #[test]
@@ -6757,6 +6898,23 @@ ANSWER: 2 + 2는 4입니다."#,
     }
 
     #[test]
+    fn 백업_run_보관_최근_n개만_남긴다() {
+        let td = TempDir::new("backup_prune");
+        for (ms, seq) in [(100u64, 0u64), (200, 0), (200, 1), (300, 0), (400, 0)] {
+            std::fs::create_dir_all(td.path().join(format!("run-{ms}-{seq}"))).unwrap();
+        }
+        prune_react_backup_runs(td.path(), 3);
+        let mut names: Vec<String> = std::fs::read_dir(td.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["run-200-1", "run-300-0", "run-400-0"]);
+    }
+
+    #[test]
     fn 백업_복원_실패_후_원본_보존_및_재시도() {
         let td = TempDir::new("retry_restore");
         let file = td.path().join("a.txt");
@@ -6767,7 +6925,11 @@ ANSWER: 2 + 2는 4입니다."#,
         std::fs::create_dir(&file).unwrap();
         let first = restore_react_backup().unwrap();
         assert_eq!(first.errors.len(), 1);
-        assert!(td.path().join(".lum_react_backup/a.txt").exists());
+        let backup_dir = backup_guard()
+            .as_ref()
+            .map(|b| b.backup_dir.clone())
+            .expect("실패 후 백업이 유지되어야 함");
+        assert!(backup_dir.join("a.txt").exists());
         std::fs::remove_dir(&file).unwrap();
         let retry = restore_react_backup().unwrap();
         assert!(retry.errors.is_empty());

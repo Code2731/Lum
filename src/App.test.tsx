@@ -411,7 +411,7 @@ describe("App (LUM 터미널)", () => {
         screen.queryByPlaceholderText("AI에게 질문하세요… (Enter 전송 · Esc 닫기)"),
       ).not.toBeInTheDocument();
     });
-    expect(mockedInvoke).toHaveBeenCalledWith("cancel_ai_stream");
+    expect(mockedInvoke.mock.calls.some(([cmd]) => cmd === "cancel_ai_stream")).toBe(true);
   });
 
   it("AI 응답이 취소 오류로 종료되면 AI 바가 닫혀야 한다", async () => {

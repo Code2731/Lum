@@ -2,11 +2,12 @@ use crate::commands::config::{load_config, AppConfig};
 use crate::error::{LumError, Result};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::error::Error;
 use std::future::Future;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 use tauri::{command, Emitter};
 
@@ -184,7 +185,55 @@ fn embedded_loaded_key() -> Option<String> {
     None
 }
 
-pub type AiStreamCancel = Arc<AtomicBool>;
+/// AI 스트림 취소 상태.
+/// 요청별 ID가 있으면 그 스트림만 취소하고, 없으면 전역 플래그를 사용한다(하위 호환).
+#[derive(Default)]
+pub struct AiStreamCancel {
+    global: Arc<AtomicBool>,
+    requests: Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
+
+impl AiStreamCancel {
+    pub fn flag_for(&self, request_id: Option<&str>) -> Arc<AtomicBool> {
+        match request_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => {
+                let mut map = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+                map.entry(id.to_string())
+                    .or_insert_with(|| Arc::new(AtomicBool::new(false)))
+                    .clone()
+            }
+            None => self.global.clone(),
+        }
+    }
+
+    pub fn cancel(&self, request_id: Option<&str>) {
+        self.flag_for(request_id).store(true, Ordering::Relaxed);
+    }
+
+    pub fn reset(&self, request_id: Option<&str>) {
+        match request_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => {
+                let mut map = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+                map.remove(id);
+            }
+            None => self.global.store(false, Ordering::Relaxed),
+        }
+    }
+}
+
+/// 스트림 종료 시 요청별 취소 플래그를 정리 — ID가 계속 쌓이는 메모리 누수 방지.
+struct AiStreamCancelGuard<'a> {
+    state: &'a AiStreamCancel,
+    request_id: Option<String>,
+}
+
+impl Drop for AiStreamCancelGuard<'_> {
+    fn drop(&mut self) {
+        if self.request_id.is_some() {
+            self.state.reset(self.request_id.as_deref());
+        }
+    }
+}
 
 const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 
@@ -929,6 +978,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ai_stream_cancel_요청별_분리() {
+        let state = AiStreamCancel::default();
+        let a = state.flag_for(Some("a"));
+        let b = state.flag_for(Some("b"));
+        state.cancel(Some("a"));
+        assert!(a.load(Ordering::Relaxed));
+        assert!(!b.load(Ordering::Relaxed));
+        state.reset(Some("a"));
+        assert!(!state.flag_for(Some("a")).load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn ai_stream_cancel_전역_폴백() {
+        let state = AiStreamCancel::default();
+        let global = state.flag_for(None);
+        state.cancel(None);
+        assert!(global.load(Ordering::Relaxed));
+        state.reset(None);
+        assert!(!global.load(Ordering::Relaxed));
+    }
+
+    #[test]
     fn redact_secrets_마스킹_토큰() {
         let s = redact_secrets("OPENAI_KEY=sk-abcdefghijklmnopqrstuvwxyz123456 end");
         assert!(s.contains("[REDACTED]"), "{s}");
@@ -1433,7 +1504,7 @@ fn looks_like_secret(token: &str) -> bool {
 
 /// 클라우드 전송 직전 시크릿 마스킹.
 /// ReAct가 `read_file`로 읽은 코드에 키가 섞여 있어도 그대로 Gemini로 나가지 않게 한다.
-fn redact_secrets(input: &str) -> String {
+pub(crate) fn redact_secrets(input: &str) -> String {
     let pem = redact_pem_blocks(input);
     let bearer = redact_bearer_tokens(&pem);
     let mut out = String::with_capacity(bearer.len());
@@ -1587,6 +1658,8 @@ pub async fn stream_ai_command(
     backend: Option<String>,
     // active_file: 현재 편집 파일 경로 — 지정 시 파일 내용 + RAG 스니펫 자동 주입
     active_file: Option<String>,
+    // request_id: 프론트 스트림별 취소 식별자. 없으면 전역 취소 플래그 사용.
+    request_id: Option<String>,
     cancel_flag: tauri::State<'_, AiStreamCancel>,
 ) -> Result<String> {
     let client = reqwest::Client::builder()
@@ -1622,6 +1695,11 @@ pub async fn stream_ai_command(
     let started = std::time::Instant::now();
 
     let config = load_config()?;
+    let cancel = cancel_flag.flag_for(request_id.as_deref());
+    let _cancel_guard = AiStreamCancelGuard {
+        state: &*cancel_flag,
+        request_id: request_id.clone(),
+    };
     let forced_backend = backend.as_deref().map(|b| b.trim().to_lowercase());
     let forced_engine = engine.as_deref().map(|e| e.trim().to_lowercase());
     let force_local_engine = matches!(
@@ -1637,7 +1715,7 @@ pub async fn stream_ai_command(
                     &app,
                     &full_prompt,
                     &imgs,
-                    &cancel_flag,
+                    &cancel,
                     show_reasoning,
                     false,
                 )
@@ -1658,7 +1736,7 @@ pub async fn stream_ai_command(
                 return Err(LumError::AiEngine(local_embed_not_ready_message()));
             }
             "ollama" => {
-                if let Some(result) = try_ollama_stream(&app, &full_prompt, &cancel_flag).await {
+                if let Some(result) = try_ollama_stream(&app, &full_prompt, &cancel).await {
                     if result.is_ok() {
                         let ollama_url = config.ollama_url();
                         emit_route(
@@ -1683,7 +1761,7 @@ pub async fn stream_ai_command(
                     &imgs,
                     &xllm_urls,
                     config.xllm_api_key.clone(),
-                    &cancel_flag,
+                    &cancel,
                 )
                 .await;
                 if let Ok((_text, xllm_url)) = result {
@@ -1719,7 +1797,7 @@ pub async fn stream_ai_command(
                 let single_image = imgs.first().map(|s| s.as_str());
                 let result = await_with_cancel(
                     call_gemini(&client, &model, &full_prompt, single_image),
-                    &cancel_flag,
+                    &cancel,
                 )
                 .await?;
                 emit_route(
@@ -1746,7 +1824,7 @@ pub async fn stream_ai_command(
         let single_image = imgs.first().map(|s| s.as_str());
         let result = await_with_cancel(
             call_gemini(&client, &model, &full_prompt, single_image),
-            &cancel_flag,
+            &cancel,
         )
         .await?;
         emit_route(
@@ -1766,7 +1844,7 @@ pub async fn stream_ai_command(
                 &app,
                 &full_prompt,
                 &imgs,
-                &cancel_flag,
+                &cancel,
                 show_reasoning,
                 false,
             )
@@ -1788,15 +1866,9 @@ pub async fn stream_ai_command(
         }
         // 임베디드 GGUF 로드돼있으면 토큰별 스트리밍 — HTTP 우회.
         let show_reasoning = config.show_reasoning.unwrap_or(true);
-        if let Some(result) = try_embedded_inference_stream(
-            &app,
-            &full_prompt,
-            &imgs,
-            &cancel_flag,
-            show_reasoning,
-            true,
-        )
-        .await
+        if let Some(result) =
+            try_embedded_inference_stream(&app, &full_prompt, &imgs, &cancel, show_reasoning, true)
+                .await
         {
             if result.is_ok() {
                 emit_route(
@@ -1811,7 +1883,7 @@ pub async fn stream_ai_command(
             return result;
         }
         // Ollama 설정돼있으면 NDJSON 스트리밍 — xLLM 우회.
-        if let Some(result) = try_ollama_stream(&app, &full_prompt, &cancel_flag).await {
+        if let Some(result) = try_ollama_stream(&app, &full_prompt, &cancel).await {
             if result.is_ok() {
                 let ollama_url = config.ollama_url();
                 emit_route(
@@ -1833,7 +1905,7 @@ pub async fn stream_ai_command(
             &imgs,
             &xllm_urls,
             config.xllm_api_key.clone(),
-            &cancel_flag,
+            &cancel,
         )
         .await;
         if let Ok((_text, xllm_url)) = result {
@@ -1862,13 +1934,13 @@ pub async fn stream_ai_command(
 }
 
 #[command]
-pub fn cancel_ai_stream(cancel_flag: tauri::State<'_, AiStreamCancel>) {
-    cancel_flag.store(true, Ordering::Relaxed);
+pub fn cancel_ai_stream(request_id: Option<String>, cancel_flag: tauri::State<'_, AiStreamCancel>) {
+    cancel_flag.cancel(request_id.as_deref());
 }
 
 #[command]
-pub fn reset_ai_stream(cancel_flag: tauri::State<'_, AiStreamCancel>) {
-    cancel_flag.store(false, Ordering::Relaxed);
+pub fn reset_ai_stream(request_id: Option<String>, cancel_flag: tauri::State<'_, AiStreamCancel>) {
+    cancel_flag.reset(request_id.as_deref());
 }
 
 /// 에러 분석
@@ -1968,10 +2040,11 @@ pub async fn explain_command(
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .unwrap_or_default();
+    let mut last_error: Option<LumError> = None;
     if !model.is_empty() && (config.xllm_base_url.is_some() || config.coding_model.is_some()) {
         match call_xllm_observed(&client, &model, &prompt, Some(&app)).await {
             Ok(r) => return Ok(r.trim().to_string()),
-            Err(_) => {}
+            Err(e) => last_error = Some(e),
         }
     }
     // Gemini 폴백
@@ -1979,11 +2052,13 @@ pub async fn explain_command(
         if !key.is_empty() {
             match call_gemini_observed(&client, &model, &prompt, None, Some(&app)).await {
                 Ok(r) => return Ok(r.trim().to_string()),
-                Err(_) => {}
+                Err(e) => last_error = Some(e),
             }
         }
     }
-    Err(LumError::AiEngine(
-        "AI 엔진을 사용할 수 없습니다. xLLM 또는 Gemini API 키를 설정하세요.".into(),
-    ))
+    Err(last_error.unwrap_or_else(|| {
+        LumError::AiEngine(
+            "AI 엔진을 사용할 수 없습니다. xLLM 또는 Gemini API 키를 설정하세요.".into(),
+        )
+    }))
 }

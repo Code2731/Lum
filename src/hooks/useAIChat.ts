@@ -192,8 +192,9 @@ export function useAIChat(model: string, getTerminalContext: () => string) {
   useEffect(() => {
     return () => {
       if (isStreamingRef.current) {
+        const cancelId = requestIdRef.current;
         requestIdRef.current += 1;
-        invoke("cancel_ai_stream").catch(() => {});
+        invoke("cancel_ai_stream", cancelId > 0 ? { requestId: String(cancelId) } : {}).catch(() => {});
         isStreamingRef.current = false;
       }
       clearCurrentListener();
@@ -316,7 +317,7 @@ export function useAIChat(model: string, getTerminalContext: () => string) {
 
     try {
       console.log("[AI] invoking stream_ai_command, context len:", context.length);
-      await invoke("reset_ai_stream").catch(() => {});
+      await invoke("reset_ai_stream", { requestId: String(requestId) }).catch(() => {});
       if (requestIdRef.current !== requestId) {
         return;
       }
@@ -328,6 +329,7 @@ export function useAIChat(model: string, getTerminalContext: () => string) {
         engine: engine ?? null,
         backend: backend ?? null,
         activeFile,
+        requestId: String(requestId),
       });
       console.log("[AI] stream_ai_command returned, tokens:", tokenCount);
       } catch (e) {
@@ -367,8 +369,9 @@ export function useAIChat(model: string, getTerminalContext: () => string) {
       return;
     }
     clearCurrentListener();
+    const cancelId = requestIdRef.current;
     requestIdRef.current += 1;
-    invoke("cancel_ai_stream").catch(() => {});
+    invoke("cancel_ai_stream", cancelId > 0 ? { requestId: String(cancelId) } : {}).catch(() => {});
     isStreamingRef.current = false;
     setStreaming(false);
   }, [clearCurrentListener]);

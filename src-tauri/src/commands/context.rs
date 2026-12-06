@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 const MAX_READ_TEXT_FILE_BYTES: usize = 1_200_000;
+/// 컨텍스트 수집 시 파일 전체를 읽는 상한 — `truncate`는 읽은 뒤 자르므로 OOM 방지용.
+const MAX_CONTEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 const MAX_CTX_CHARS: usize = 40_000;
 const FILE_CHUNK: usize = 8_000;
@@ -66,6 +68,12 @@ fn append_file(path: &Path, buf: &mut String, total: &mut usize) {
         .unwrap_or("")
         .to_lowercase();
     if !TEXT_EXTS.contains(&ext.as_str()) && !ext.is_empty() {
+        return;
+    }
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.len() > MAX_CONTEXT_FILE_BYTES {
         return;
     }
     let Ok(content) = std::fs::read_to_string(path) else {

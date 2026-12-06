@@ -389,7 +389,15 @@ fn build_command(run: &ForgeRun) -> Result<TokioCommand> {
 
 /// axolotl 기본 yaml 템플릿. 사용자가 원하면 출력 디렉터리에서 직접 편집해 재실행 가능.
 /// chat_template=chatml로 healing export 형식과 직접 호환.
+/// 경로/모델명은 single-quote로 감싸 YAML 키 주입(개행·`: `·`#`)을 막는다.
+fn yaml_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''").replace(['\r', '\n'], " "))
+}
+
 fn build_axolotl_yaml(run: &ForgeRun) -> String {
+    let base = yaml_quote(&run.base_model);
+    let dataset = yaml_quote(&run.dataset_path);
+    let out = yaml_quote(&run.output_dir);
     format!(
         r#"# LUM LoRA Forge — auto-generated. 이 파일을 편집하면 다음 실행에 반영됩니다.
 base_model: {base}
@@ -435,9 +443,6 @@ logging_steps: 1
 warmup_ratio: 0.05
 saves_per_epoch: 1
 "#,
-        base = run.base_model,
-        dataset = run.dataset_path,
-        out = run.output_dir,
         rank = run.lora_rank,
         alpha = run.lora_rank * 2,
         iters = run.iters,

@@ -54,6 +54,19 @@ fn unix_now() -> u64 {
 }
 
 /// 작업 설명을 슬러그로 변환 — 영문/숫자/공백/하이픈만 허용, 공백을 - 로, 최대 4단어.
+fn validate_branch_name(name: &str) -> Result<(), String> {
+    let n = name.trim();
+    if n.is_empty() || n.starts_with('-') || n == "." || n == ".." || n.contains("..") {
+        return Err(format!("잘못된 브랜치명: {name}"));
+    }
+    if n.chars()
+        .any(|c| c.is_whitespace() || matches!(c, '\\' | ':' | '?' | '*' | '[' | '\0'))
+    {
+        return Err(format!("잘못된 브랜치명: {name}"));
+    }
+    Ok(())
+}
+
 fn slugify(s: &str) -> String {
     let cleaned: String = s
         .chars()
@@ -131,11 +144,13 @@ pub fn squad_create(
         Some(b) if !b.trim().is_empty() => b.trim().to_string(),
         _ => current_branch,
     };
+    validate_branch_name(&base)?;
 
     let now = unix_now();
     let slug = slugify(task_trimmed);
     let id = format!("{}-{}", slug, now);
     let branch = format!("lum-squad/{}", id);
+    validate_branch_name(&branch)?;
 
     std::fs::create_dir_all(squads_dir()).map_err(|e| format!("squads 디렉터리 생성 실패: {e}"))?;
     let worktree_path = squads_dir().join(&id);
@@ -147,8 +162,12 @@ pub fn squad_create(
     }
 
     let wt_str = worktree_path.to_string_lossy().to_string();
-    run_git(&["worktree", "add", &wt_str, "-b", &branch, &base], &repo)
-        .map_err(|e| format!("worktree 생성 실패: {e}"))?;
+    // `--`로 옵션 주입을 종료 — base가 `--force` 같은 값이어도 commit-ish로만 해석된다.
+    run_git(
+        &["worktree", "add", &wt_str, "-b", &branch, "--", &base],
+        &repo,
+    )
+    .map_err(|e| format!("worktree 생성 실패: {e}"))?;
 
     let squad = Squad {
         id: id.clone(),
@@ -195,6 +214,16 @@ pub fn squad_remove(id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn branch_name_검증() {
+        assert!(validate_branch_name("main").is_ok());
+        assert!(validate_branch_name("lum-squad/fix-123").is_ok());
+        assert!(validate_branch_name("--force").is_err());
+        assert!(validate_branch_name("a b").is_err());
+        assert!(validate_branch_name("a..b").is_err());
+        assert!(validate_branch_name("").is_err());
+    }
 
     #[test]
     fn slugify_basic() {

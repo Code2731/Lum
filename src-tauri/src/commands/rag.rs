@@ -591,12 +591,14 @@ pub async fn index_project(root_path: String, model: String) -> Result<IndexResu
         }
     }
 
-    // 병렬 임베딩 + 인덱스 갱신
-    let futures: Vec<_> = chunk_pairs
-        .iter()
-        .map(|(c, _)| embed_auto(&client, &model, c))
-        .collect();
-    let embeddings = join_all(futures).await;
+    // 병렬 임베딩 — 8개 배치로 제한(서버/메모리 폭주 방지). 배치 내 join_all은 순서를 보존한다.
+    let mut embeddings: Vec<Option<Vec<f32>>> = Vec::with_capacity(chunk_pairs.len());
+    for batch in chunk_pairs.chunks(8) {
+        let futures = batch
+            .iter()
+            .map(|(chunk, _)| embed_auto(&client, &model, chunk));
+        embeddings.extend(join_all(futures).await);
+    }
     let chunk_count = embeddings.iter().filter(|e| e.is_some()).count();
 
     // 병합 — 임베딩 await 동안 다른 커맨드가 store를 갱신했을 수 있으므로
@@ -622,6 +624,7 @@ pub async fn index_project(root_path: String, model: String) -> Result<IndexResu
                 content,
                 embedding: emb,
                 timestamp,
+                id: Some(crate::memory::new_memory_id()),
                 file: Some(file),
             });
         }
@@ -1128,12 +1131,14 @@ def top():
                     content: "[fn parse_url | src/auth.rs]\nfn parse_url() {}".into(),
                     embedding: vec![0.2, 0.1, 0.9],
                     timestamp: 1,
+                    id: None,
                     file: Some("src/auth.rs".into()),
                 },
                 MemoryEntry {
                     content: "[fn verify_token | src/auth.rs]\nfn verify_token() {}".into(),
                     embedding: vec![0.1, 0.3, 0.1],
                     timestamp: 2,
+                    id: None,
                     file: Some("src/auth.rs".into()),
                 },
             ],

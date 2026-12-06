@@ -164,8 +164,9 @@ pub async fn recall_search(
             }
             let score = vector_backend.similarity(&q_emb, &e.embedding);
             if score > SCORE_THRESHOLD {
+                let memory_key = e.id.clone().unwrap_or_else(|| e.timestamp.to_string());
                 hits.push(RecallEntry {
-                    id: format!("memory:{}", e.timestamp),
+                    id: format!("memory:{memory_key}"),
                     source: "memory".into(),
                     ts_ms,
                     title: e
@@ -228,6 +229,7 @@ pub fn recall_forget(ids: Vec<String>) -> Result<usize> {
     let mut history_keys: Vec<String> = Vec::new();
     let mut healing_keys: Vec<u64> = Vec::new();
     let mut memory_keys: Vec<u64> = Vec::new();
+    let mut memory_ids: Vec<String> = Vec::new();
 
     for id in ids {
         match id.split_once(':') {
@@ -238,8 +240,13 @@ pub fn recall_forget(ids: Vec<String>) -> Result<usize> {
                 }
             }
             Some(("memory", key)) => {
-                if let Ok(ts) = key.parse::<u64>() {
-                    memory_keys.push(ts);
+                // 신규 고유 ID(m...)는 ID 기반, 기존 숫자 키는 timestamp 기반으로 삭제.
+                if key.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(ts) = key.parse::<u64>() {
+                        memory_keys.push(ts);
+                    }
+                } else {
+                    memory_ids.push(key.to_string());
                 }
             }
             _ => continue,
@@ -251,6 +258,9 @@ pub fn recall_forget(ids: Vec<String>) -> Result<usize> {
     }
     if !healing_keys.is_empty() {
         removed += crate::commands::healing_dataset::forget_by_ts(&healing_keys)?;
+    }
+    if !memory_ids.is_empty() {
+        removed += crate::memory::forget_by_ids(&memory_ids).map_err(LumError::Io)?;
     }
     if !memory_keys.is_empty() {
         removed += crate::memory::forget_by_ts(&memory_keys).map_err(LumError::Io)?;

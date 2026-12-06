@@ -70,9 +70,10 @@ export const useAIProcessing = () => {
         clearCurrentStreamListener();
         return;
       }
+      const cancelId = requestIdRef.current;
       requestIdRef.current += 1;
       clearCurrentStreamListener();
-      invoke("cancel_ai_stream").catch(() => {});
+      invoke("cancel_ai_stream", cancelId > 0 ? { requestId: String(cancelId) } : {}).catch(() => {});
       isStreamingRef.current = false;
     };
   }, [clearCurrentStreamListener]);
@@ -176,11 +177,16 @@ export const useAIProcessing = () => {
     unlistenRef.current = unlisten;
 
     try {
-      await invoke("reset_ai_stream").catch(() => {});
+      await invoke("reset_ai_stream", { requestId: String(requestId) }).catch(() => {});
       if (requestIdRef.current !== requestId) {
         return;
       }
-      await invoke<string>("stream_ai_command", { prompt, model, context });
+      await invoke<string>("stream_ai_command", {
+        prompt,
+        model,
+        context,
+        requestId: String(requestId),
+      });
     } finally {
       // 취소 레이스로 ref에 등록되지 못한 리스너도 반드시 해제.
       localUnlisten?.();
@@ -196,9 +202,10 @@ export const useAIProcessing = () => {
   }, [clearCurrentStreamListener]);
 
   const cancelStreamAICommand = useCallback(() => {
+    const cancelId = requestIdRef.current;
     requestIdRef.current += 1;
     clearCurrentStreamListener();
-    invoke("cancel_ai_stream").catch(() => {});
+    invoke("cancel_ai_stream", cancelId > 0 ? { requestId: String(cancelId) } : {}).catch(() => {});
     isStreamingRef.current = false;
     setIsProcessing(false);
     setPhase("idle");

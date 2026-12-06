@@ -1,11 +1,8 @@
 use crate::error::{LumError, Result};
 use crate::platform;
 use serde::{Deserialize, Serialize};
-use std::io::Write;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const CONFIG_FILE: &str = ".lum_config.json";
-static CONFIG_WRITE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// 설정 read-modify-write 직렬화 — 동시 저장 시 나중 저장이 앞선 변경을 덮어쓰는 lost update 방지.
 static CONFIG_MUTATION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -28,6 +25,36 @@ pub const XLLM_DEFAULT_URLS: [&str; 2] = ["http://127.0.0.1:8080", "http://127.0
 
 fn normalize_xllm_url(value: &str) -> String {
     value.trim().trim_end_matches('/').to_string()
+}
+
+/// AI 백엔드 base URL 검증 — SSRF/스킴/메타데이터 엔드포인트 차단.
+/// 로컬(loopback)·LAN 서버는 허용하되, 클라우드 메타데이터 주소는 거부한다.
+pub fn validate_ai_base_url(raw: &str) -> std::result::Result<String, String> {
+    let trimmed = normalize_xllm_url(raw);
+    if trimmed.is_empty() {
+        return Err("URL이 비어있습니다".to_string());
+    }
+    let url = reqwest::Url::parse(&trimmed).map_err(|e| format!("URL 형식 오류: {e}"))?;
+    match url.scheme() {
+        "http" | "https" => {}
+        other => return Err(format!("http/https만 허용됩니다: {other}")),
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| "URL에 호스트가 없습니다".to_string())?;
+    const BLOCKED_HOSTS: &[&str] = &[
+        "169.254.169.254",
+        "metadata.google.internal",
+        "100.100.100.200",
+        "fd00:ec2::254",
+        "0.0.0.0",
+    ];
+    if BLOCKED_HOSTS.iter().any(|h| host.eq_ignore_ascii_case(h)) {
+        return Err(format!(
+            "클라우드 메타데이터/와일드카드 주소는 허용되지 않습니다: {host}"
+        ));
+    }
+    Ok(trimmed)
 }
 
 #[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
@@ -194,12 +221,13 @@ impl AppConfig {
     }
 
     /// xLLM 후보 URL 목록. 사용자 override가 있으면 단일 값으로 고정.
+    /// 저장 시 검증하지만, 설정 파일을 직접 편집한 경우에도 방어적으로 필터링한다.
     pub fn xllm_url_candidates(&self) -> Vec<String> {
         let mut urls: Vec<String> = self
             .xllm_base_url
             .as_deref()
             .map(normalize_xllm_url)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && validate_ai_base_url(s).is_ok())
             .into_iter()
             .collect();
 
@@ -220,11 +248,11 @@ impl AppConfig {
         self.xllm_url()
     }
 
-    /// Ollama 서버 URL — None이면 기본값 http://localhost:11434
+    /// Ollama 서버 URL — None/무효값이면 기본값 http://localhost:11434
     pub fn ollama_url(&self) -> String {
         self.ollama_base_url
-            .clone()
-            .filter(|s| !s.is_empty())
+            .as_deref()
+            .and_then(|s| validate_ai_base_url(s).ok())
             .unwrap_or_else(|| "http://localhost:11434".to_string())
     }
 }
@@ -269,27 +297,9 @@ pub fn load_config() -> Result<AppConfig> {
 
 pub fn save_config(config: &AppConfig) -> Result<()> {
     let json = serde_json::to_string_pretty(config).map_err(|e| LumError::Config(e.to_string()))?;
-    let path = config_path();
-    let sequence = CONFIG_WRITE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temp_path = path.with_file_name(format!(
-        ".{CONFIG_FILE}.tmp-{}-{sequence}",
-        std::process::id()
-    ));
-
-    let write_result = (|| -> std::io::Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)?;
-        file.write_all(json.as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&temp_path, &path)
-    })();
-
-    if write_result.is_err() {
-        let _ = std::fs::remove_file(&temp_path);
-    }
-    write_result.map_err(|e| LumError::Io(e.to_string()))
+    // fs_atomic: temp+fsync+rename + Unix 0600 — API 키/토큰이 다른 사용자에게 노출되지 않게.
+    crate::fs_atomic::atomic_write_str(&config_path(), &json)
+        .map_err(|e| LumError::Io(e.to_string()))
 }
 
 /// 프론트엔드에서 설정 조회
@@ -417,7 +427,12 @@ pub fn save_cloud_consent(allow: bool) -> Result<()> {
 pub fn save_ollama_settings(base_url: Option<String>, model: Option<String>) -> Result<()> {
     let _guard = config_mutation_lock();
     let mut config = load_config()?;
-    config.ollama_base_url = base_url.filter(|s| !s.is_empty());
+    config.ollama_base_url = match base_url {
+        Some(raw) if !raw.trim().is_empty() => {
+            Some(validate_ai_base_url(&raw).map_err(LumError::Config)?)
+        }
+        _ => None,
+    };
     config.ollama_model = model.filter(|s| !s.is_empty());
     save_config(&config)
 }
@@ -427,9 +442,12 @@ pub fn save_ollama_settings(base_url: Option<String>, model: Option<String>) -> 
 pub fn save_xllm_base_url(base_url: Option<String>) -> Result<()> {
     let _guard = config_mutation_lock();
     let mut config = load_config()?;
-    config.xllm_base_url = base_url
-        .map(|s| s.trim().trim_end_matches('/').to_string())
-        .filter(|s| !s.is_empty());
+    config.xllm_base_url = match base_url {
+        Some(raw) if !raw.trim().is_empty() => {
+            Some(validate_ai_base_url(&raw).map_err(LumError::Config)?)
+        }
+        _ => None,
+    };
     save_config(&config)
 }
 
@@ -814,6 +832,40 @@ mod tests {
             vec!["https://example.com/xllm".to_string()]
         );
         assert_eq!(cfg.xllm_url(), "https://example.com/xllm".to_string());
+    }
+
+    #[test]
+    fn validate_ai_base_url_허용_http_https_loopback_lan() {
+        assert_eq!(
+            validate_ai_base_url("http://127.0.0.1:8080/").unwrap(),
+            "http://127.0.0.1:8080"
+        );
+        assert!(validate_ai_base_url("https://example.com").is_ok());
+        assert!(validate_ai_base_url("http://192.168.0.10:11434").is_ok());
+    }
+
+    #[test]
+    fn validate_ai_base_url_거부_scheme_메타데이터() {
+        assert!(validate_ai_base_url("file:///etc/passwd").is_err());
+        assert!(validate_ai_base_url("gopher://example.com").is_err());
+        assert!(validate_ai_base_url("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_ai_base_url("http://metadata.google.internal").is_err());
+        assert!(validate_ai_base_url("http://0.0.0.0:8080").is_err());
+        assert!(validate_ai_base_url("").is_err());
+    }
+
+    #[test]
+    fn xllm_url_candidates는_무효_url을_무시하고_기본값으로_폴백() {
+        let mut cfg = AppConfig::default();
+        cfg.xllm_base_url = Some("file:///etc/passwd".to_string());
+        assert_eq!(
+            cfg.xllm_url_candidates(),
+            vec![
+                XLLM_DEFAULT_URL.to_string(),
+                "http://127.0.0.1:5000".to_string()
+            ]
+        );
+        assert_eq!(cfg.ollama_url(), "http://localhost:11434");
     }
 
     #[test]
