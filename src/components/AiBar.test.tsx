@@ -11,8 +11,7 @@ vi.mock("framer-motion", () => ({
 }));
 
 const baseProps = {
-  value: "",
-  onChange: vi.fn(),
+  seed: { id: 0, text: "" },
   onSubmit: vi.fn(),
   onCancel: vi.fn(),
   onClose: vi.fn(),

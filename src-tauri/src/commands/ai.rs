@@ -929,6 +929,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn redact_secrets_마스킹_토큰() {
+        let s = redact_secrets("OPENAI_KEY=sk-abcdefghijklmnopqrstuvwxyz123456 end");
+        assert!(s.contains("[REDACTED]"), "{s}");
+        assert!(!s.contains("sk-abcdefghij"), "{s}");
+        assert!(s.contains("end"));
+    }
+
+    #[test]
+    fn redact_secrets_마스킹_pem() {
+        let s = redact_secrets(
+            "before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\nafter",
+        );
+        assert!(s.contains("[REDACTED PEM]"), "{s}");
+        assert!(!s.contains("MIIEpAIBAAKCAQEA"), "{s}");
+        assert!(s.contains("before") && s.contains("after"), "{s}");
+    }
+
+    #[test]
+    fn redact_secrets_마스킹_bearer() {
+        let s = redact_secrets("Authorization: Bearer abcdefghijklmnopqrstuvwxyz");
+        assert!(s.contains("[REDACTED]"), "{s}");
+        assert!(!s.contains("abcdefghijklmnop"), "{s}");
+    }
+
+    #[test]
+    fn redact_secrets_일반_코드는_보존() {
+        let code = "fn main() { println!(\"hello\"); }";
+        assert_eq!(redact_secrets(code), code);
+    }
+
+    #[test]
     fn nonstream_종료_및_취소_기록은_한번만_발생() {
         let events = std::sync::Mutex::new(Vec::new());
         {
@@ -1323,6 +1354,104 @@ fn build_gemini_body(prompt: &str, image_base64: Option<&str>) -> serde_json::Va
     serde_json::json!({ "contents": [{ "parts": parts }] })
 }
 
+/// PEM 블록(개인키/인증서) 전체를 한 덩어리로 마스킹.
+fn redact_pem_blocks(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(begin) = rest.find("-----BEGIN ") {
+        out.push_str(&rest[..begin]);
+        let after = &rest[begin..];
+        if let Some(end_rel) = after.find("-----END ") {
+            let after_end = &after[end_rel..];
+            // END 라인의 개행까지 소비해 찌꺼기가 남지 않게 한다.
+            let consumed = after_end
+                .find('\n')
+                .map(|n| end_rel + n + 1)
+                .unwrap_or(after.len());
+            out.push_str("[REDACTED PEM]");
+            rest = &after[consumed..];
+        } else {
+            out.push_str("[REDACTED PEM]");
+            rest = "";
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `Bearer <token>` 형태의 인증 토큰을 마스킹. 12자 미만은 오탐 방지를 위해 보존.
+fn redact_bearer_tokens(input: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("bearer ") {
+        let start = cursor + rel;
+        out.push_str(&input[cursor..start]);
+        out.push_str("Bearer ");
+        let after = start + "bearer ".len();
+        let end = input[after..]
+            .find(|c: char| c.is_whitespace())
+            .map(|e| after + e)
+            .unwrap_or(input.len());
+        if end.saturating_sub(after) >= 12 {
+            out.push_str("[REDACTED]");
+        } else {
+            out.push_str(&input[after..end]);
+        }
+        cursor = end;
+    }
+    out.push_str(&input[cursor..]);
+    out
+}
+
+/// 알려진 시크릿 접두사(OpenAI/GitHub/Slack/Google/AWS/HF) 토큰 여부.
+/// `OPENAI_KEY=sk-...` / `token: ghp_...`처럼 대입/콜론 뒤에 오는 형태도 잡는다.
+fn looks_like_secret(token: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "xoxb-", "xoxp-", "xoxa-", "xoxs-", "AIza",
+        "AKIA", "ASIA", "hf_",
+    ];
+    let has_prefix = |s: &str| {
+        let s = s.trim_matches(|c: char| matches!(c, '"' | '\'' | '`'));
+        PREFIXES.iter().any(|p| s.starts_with(p))
+    };
+    if has_prefix(token) {
+        return true;
+    }
+    if let Some((_, value)) = token.split_once('=') {
+        if has_prefix(value) {
+            return true;
+        }
+    }
+    if let Some((_, value)) = token.split_once(':') {
+        if has_prefix(value) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 클라우드 전송 직전 시크릿 마스킹.
+/// ReAct가 `read_file`로 읽은 코드에 키가 섞여 있어도 그대로 Gemini로 나가지 않게 한다.
+fn redact_secrets(input: &str) -> String {
+    let pem = redact_pem_blocks(input);
+    let bearer = redact_bearer_tokens(&pem);
+    let mut out = String::with_capacity(bearer.len());
+    for piece in bearer.split_inclusive(|c: char| c.is_whitespace()) {
+        let token = piece.trim_end();
+        let suffix = &piece[token.len()..];
+        let bare =
+            token.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | '(' | ')' | '`'));
+        if bare.len() >= 16 && looks_like_secret(bare) {
+            out.push_str("[REDACTED]");
+            out.push_str(suffix);
+        } else {
+            out.push_str(piece);
+        }
+    }
+    out
+}
+
 fn extract_gemini_text(res: &serde_json::Value) -> Result<String> {
     if let Some(err) = res.get("error") {
         return Err(LumError::AiEngine(
@@ -1375,13 +1504,25 @@ async fn call_gemini_observed(
     app: Option<&tauri::AppHandle>,
 ) -> Result<String> {
     let config = load_config()?;
+    // 프라이버시 게이트 — 클라우드 전송은 명시적 opt-in일 때만 허용한다.
+    // 이전에는 coding_model 폴백이 gemini-*이면 사용자 동의 없이 대화가 전송됐다.
+    if !config.cloud_consent.unwrap_or(false) {
+        return Err(LumError::Config(
+            "클라우드(Gemini) 전송이 비활성화되어 있습니다. 프라이버시 보호를 위해 기본값은 꺼짐입니다. \
+             설정의 'Gemini 클라우드 전송 허용'을 켠 뒤 다시 시도하세요."
+                .to_string(),
+        ));
+    }
     let api_key = config.gemini_api_key.ok_or_else(|| {
         LumError::Config("Gemini API Key가 없습니다. 설정에서 입력해 주세요.".to_string())
     })?;
 
+    // 전송 직전 시크릿 마스킹 — 파일에서 읽은 키/토큰이 클라우드로 새지 않게.
+    let scrubbed = redact_secrets(prompt);
+
     let url = format!("{}/{}:generateContent", GEMINI_BASE_URL, model);
-    let body = build_gemini_body(prompt, image_base64);
-    let _route = observe_nonstream(app, "gemini", true, Some(model.to_string()), prompt);
+    let body = build_gemini_body(&scrubbed, image_base64);
+    let _route = observe_nonstream(app, "gemini", true, Some(model.to_string()), &scrubbed);
 
     let res_json: serde_json::Value = client
         .post(&url)

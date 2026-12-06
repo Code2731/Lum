@@ -2,7 +2,7 @@
 // 툴바 버튼 그룹·모델 배지·Privacy Ledger 등 헤더 전체.
 // state는 App.tsx가 소유, 여기는 props로 받아 렌더 + 상호작용만.
 
-import React from "react";
+import React, { memo } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { AnimatePresence, motion } from "framer-motion";
@@ -1727,4 +1727,4 @@ const AdvancedRow: React.FC<{
   </button>
 );
 
-export default AppHeader;
+export default memo(AppHeader);

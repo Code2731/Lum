@@ -28,7 +28,7 @@ interface UseInspectorPanelCommandsOptions {
   setSelectedBlockId: Dispatch<SetStateAction<string | null>>;
   setDismissedBlockId: Dispatch<SetStateAction<string | null>>;
   setViewMode: Dispatch<SetStateAction<ViewMode>>;
-  setAiInput: Dispatch<SetStateAction<string>>;
+  setAiInput: (value: string) => void;
   setShowAiBar: Dispatch<SetStateAction<boolean>>;
   aiInputRef: MutableRefObject<HTMLInputElement | null>;
   tabs: readonly TabMeta[];

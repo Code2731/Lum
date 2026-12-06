@@ -161,11 +161,18 @@ export const useAIProcessing = () => {
     setPhase("streaming");
     let accumulated = "";
 
+    let localUnlisten: (() => void) | null = null;
     const unlisten = await listen<string>(XLLM_TOKEN_EVENT, (event) => {
       if (requestIdRef.current !== requestId) return;
       accumulated += event.payload.replace(/<\|im_end\|>|<\|endoftext\|>|<\|im_start\|>/g, "");
       onToken(accumulated);
     });
+    localUnlisten = unlisten;
+    // await 중 취소/새 요청이 들어왔으면 이 리스너는 ref에 등록되기 전에 해제한다.
+    if (requestIdRef.current !== requestId) {
+      unlisten();
+      return;
+    }
     unlistenRef.current = unlisten;
 
     try {
@@ -175,8 +182,12 @@ export const useAIProcessing = () => {
       }
       await invoke<string>("stream_ai_command", { prompt, model, context });
     } finally {
+      // 취소 레이스로 ref에 등록되지 못한 리스너도 반드시 해제.
+      localUnlisten?.();
+      if (unlistenRef.current === localUnlisten) {
+        unlistenRef.current = null;
+      }
       if (requestIdRef.current === requestId) {
-        clearCurrentStreamListener();
         isStreamingRef.current = false;
         setIsProcessing(false);
         setPhase("idle");

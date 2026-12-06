@@ -90,14 +90,26 @@ export function useNotificationCenter() {
     [notifications],
   );
 
-  return {
-    notifications,
-    unreadCount,
-    addNotification,
-    markAllRead,
-    markByIds,
-    dismiss,
-    dismissByIds,
-    clear,
-  };
+  return useMemo(
+    () => ({
+      notifications,
+      unreadCount,
+      addNotification,
+      markAllRead,
+      markByIds,
+      dismiss,
+      dismissByIds,
+      clear,
+    }),
+    [
+      notifications,
+      unreadCount,
+      addNotification,
+      markAllRead,
+      markByIds,
+      dismiss,
+      dismissByIds,
+      clear,
+    ],
+  );
 }

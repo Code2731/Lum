@@ -11,9 +11,10 @@ use std::sync::{
 };
 use tauri::{command, AppHandle, Emitter};
 
-/// HF repo ID(`org/repo`)를 로컬 폴더명으로 변환 (`org--repo`)
-fn safe_model_dirname(repo_id: &str) -> String {
-    repo_id.replace('/', "--")
+/// HF repo ID(`org/repo`)를 로컬 폴더명으로 변환 (`org--repo`).
+/// `..`/절대경로/백슬래시가 섞이면 거부 — 모델 루트 밖 쓰기 방지.
+fn safe_model_dirname(repo_id: &str) -> std::result::Result<String, String> {
+    crate::path_guard::repo_folder_name(repo_id)
 }
 
 /// safe_name(`org--repo`)에서 repo_id(`org/repo`)로 역변환.
@@ -35,8 +36,8 @@ pub fn model_root_dir() -> std::path::PathBuf {
 }
 
 /// 모델 로컬 캐시 경로 — `<model_root>/<safe>`
-fn model_local_path(repo_id: &str) -> std::path::PathBuf {
-    model_root_dir().join(safe_model_dirname(repo_id))
+fn model_local_path(repo_id: &str) -> std::result::Result<std::path::PathBuf, String> {
+    Ok(model_root_dir().join(safe_model_dirname(repo_id)?))
 }
 
 /// BF16 모델 필수 파일 모두 있으면 true.
@@ -218,7 +219,7 @@ async fn ensure_model_local(
         return Ok(p.to_path_buf());
     }
 
-    let local = model_local_path(repo_id_or_path);
+    let local = model_local_path(repo_id_or_path).map_err(LumError::Security)?;
     let cached = match gguf_filename {
         Some(f) => gguf_file_present(&local, f),
         None => model_present(&local),
@@ -247,7 +248,9 @@ async fn ensure_model_local(
     let token_ref = token.as_deref();
 
     if let Some(filename) = gguf_filename {
-        let dest = local.join(filename);
+        // HF 응답/사용자 입력 파일명이 `../../` 면 모델 루트 밖에 쓰게 된다.
+        let dest =
+            crate::path_guard::safe_relative_join(&local, filename).map_err(LumError::Security)?;
         hf_download_file(app, repo_id_or_path, filename, &dest, token_ref, cancel).await?;
     } else {
         let _ = app.emit("mistral_rs_log", "📋 파일 목록 조회 중...");
@@ -257,7 +260,8 @@ async fn ensure_model_local(
             format!("📋 파일 {}개 다운로드 시작", files.len()),
         );
         for file in &files {
-            let dest = local.join(file);
+            let dest =
+                crate::path_guard::safe_relative_join(&local, file).map_err(LumError::Security)?;
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| LumError::Io(e.to_string()))?;
             }

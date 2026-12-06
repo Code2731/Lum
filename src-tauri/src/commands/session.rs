@@ -1,3 +1,4 @@
+use crate::fs_atomic;
 use crate::platform;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -85,7 +86,7 @@ pub struct SessionData {
 pub fn save_session(data: SessionData) -> Result<(), String> {
     let path = session_path();
     let json = serde_json::to_string(&data).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())
+    fs_atomic::atomic_write_str(&path, &json).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

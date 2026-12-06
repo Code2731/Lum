@@ -162,12 +162,18 @@ const MarkdownViewerPanel: React.FC<Props> = ({ path, title, content, loading, e
                   if (!href) {
                     return <span>{children}</span>;
                   }
+                  // http(s)/mailto만 링크로 렌더 — file:, javascript: 등 내비게이션 차단.
+                  const isExternal = /^https?:/i.test(href);
+                  const isSafe = isExternal || /^mailto:/i.test(href);
+                  if (!isSafe) {
+                    return <span>{children}</span>;
+                  }
                   return (
                     <a
                       href={href}
                       className="text-cyan-300 underline underline-offset-2 hover:text-cyan-100"
-                      target={href.startsWith("http") ? "_blank" : undefined}
-                      rel={href.startsWith("http") ? "noreferrer" : undefined}
+                      target={isExternal ? "_blank" : undefined}
+                      rel={isExternal ? "noreferrer" : undefined}
                     >
                       {children}
                     </a>

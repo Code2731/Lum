@@ -1,12 +1,18 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Zap, Loader2, Square } from "lucide-react";
 import { motion } from "framer-motion";
 import { ActionFlowBar } from "@/components/ui/action-flow-bar";
 
+export interface AiBarSeed {
+  /** seed가 바뀔 때마다 증가 — 같은 텍스트를 다시 로드해도 반영. */
+  id: number;
+  text: string;
+}
+
 interface AiBarProps {
-  value: string;
-  onChange: (value: string) => void;
-  onSubmit: () => void;
+  /** 외부(Inspector/Quake)에서 초안을 주입할 때만 사용. 타이핑은 내부 상태. */
+  seed?: AiBarSeed;
+  onSubmit: (value: string) => void;
   onCancel: () => void;
   onClose: () => void;
   disabled: boolean;
@@ -56,8 +62,14 @@ export function getAiBarFlowSummary(input: {
   };
 }
 
-const AiBar: React.FC<AiBarProps> = ({ value, onChange, onSubmit, onCancel, onClose, disabled, processing, inputRef }) => {
-  const flowSummary = getAiBarFlowSummary({ processing, disabled, value });
+const AiBar: React.FC<AiBarProps> = ({ seed, onSubmit, onCancel, onClose, disabled, processing, inputRef }) => {
+  // 타이핑 상태를 AiBar 내부로 격리 — App 전체 재렌더(모든 TerminalPane 포함)를 막는다.
+  const [draft, setDraft] = useState(seed?.text ?? "");
+  useEffect(() => {
+    if (seed) setDraft(seed.text);
+  }, [seed?.id]);
+
+  const flowSummary = getAiBarFlowSummary({ processing, disabled, value: draft });
 
   return (
     <motion.div
@@ -83,14 +95,14 @@ const AiBar: React.FC<AiBarProps> = ({ value, onChange, onSubmit, onCancel, onCl
             className="bg-transparent border-none outline-none text-xs flex-1 placeholder:text-white/35"
             placeholder="AI에게 질문하세요… (Enter 전송 · Esc 닫기)"
             aria-label="AI 질문 입력"
-            value={value}
+            value={draft}
             disabled={disabled}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
                 e.stopPropagation();
-                onSubmit();
+                onSubmit(draft);
                 return;
               }
               if (e.key === "Escape") {

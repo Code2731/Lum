@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { HealingResult } from "../components/HealingPanel";
 
@@ -89,6 +89,16 @@ export function useAutoHealing(
   const [isHealingAnalyzing, setIsHealingAnalyzing] = useState(false);
   const outputBufRef = useRef("");
   const errorDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // 언마운트 시 디바운스 타이머 정리 — 언마운트된 컴포넌트에 분석 invoke/setState 방지.
+  useEffect(() => {
+    return () => {
+      if (errorDebounceRef.current) {
+        clearTimeout(errorDebounceRef.current);
+        errorDebounceRef.current = null;
+      }
+    };
+  }, []);
 
   const resetHealing = useCallback(() => {
     setHealingError(null);

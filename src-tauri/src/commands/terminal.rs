@@ -92,6 +92,21 @@ pub struct TerminalState {
     pub spawning: Arc<Mutex<HashSet<String>>>,
 }
 
+/// spawn_pty가 중간에 실패해도 `spawning`에 id가 남지 않게 하는 RAII 가드.
+/// 이전에는 `?` 조기 반환 경로에서 id가 영구 잔류해 같은 탭 재시도가 빈 터미널이 됐다.
+struct SpawningGuard {
+    spawning: Arc<Mutex<HashSet<String>>>,
+    id: String,
+}
+
+impl Drop for SpawningGuard {
+    fn drop(&mut self) {
+        if let Ok(mut spawning) = self.spawning.lock() {
+            spawning.remove(&self.id);
+        }
+    }
+}
+
 #[derive(serde::Serialize, Clone)]
 struct PtyData {
     id: String,
@@ -122,6 +137,11 @@ pub async fn spawn_pty(
         }
         spawning.insert(id.clone());
     }
+    // 이후 어떤 경로로 반환하든 spawning에서 제거된다.
+    let _spawn_guard = SpawningGuard {
+        spawning: state.spawning.clone(),
+        id: id.clone(),
+    };
 
     let pty_system = native_pty_system();
     let size = PtySize {
@@ -287,14 +307,17 @@ pub async fn spawn_pty(
 
 #[command]
 pub async fn write_to_pty(state: State<'_, TerminalState>, id: String, data: String) -> Result<()> {
-    let ptys = state
-        .ptys
-        .lock()
-        .map_err(|_| LumError::Io("lock 오류".into()))?;
-    if let Some(handle) = ptys.get(&id) {
-        handle
-            .write_tx
-            .send(data.into_bytes())
+    // 락은 sender를 clone할 때만 잡고 즉시 해제한다.
+    // 채널이 가득 차 send가 블록돼도 다른 탭의 write/resize/close가 멈추지 않게.
+    let write_tx = {
+        let ptys = state
+            .ptys
+            .lock()
+            .map_err(|_| LumError::Io("lock 오류".into()))?;
+        ptys.get(&id).map(|handle| handle.write_tx.clone())
+    };
+    if let Some(tx) = write_tx {
+        tx.send(data.into_bytes())
             .map_err(|_| LumError::Io("PTY 쓰기 채널 닫힘".into()))?;
     }
     Ok(())
@@ -307,13 +330,16 @@ pub async fn resize_pty(
     cols: u16,
     rows: u16,
 ) -> Result<()> {
-    let ptys = state
-        .ptys
-        .lock()
-        .map_err(|_| LumError::Io("lock 오류".into()))?;
-    if let Some(handle) = ptys.get(&id) {
+    let resize_tx = {
+        let ptys = state
+            .ptys
+            .lock()
+            .map_err(|_| LumError::Io("lock 오류".into()))?;
+        ptys.get(&id).map(|handle| handle.resize_tx.clone())
+    };
+    if let Some(tx) = resize_tx {
         // 실패해도 무시 (채널이 닫혔을 수 있음)
-        let _ = handle.resize_tx.send((rows, cols));
+        let _ = tx.send((rows, cols));
     }
     Ok(())
 }
@@ -326,6 +352,31 @@ pub async fn close_pty(state: State<'_, TerminalState>, id: String) -> Result<()
         .lock()
         .map_err(|_| LumError::Io("lock 오류".into()))?;
     ptys.remove(&id);
+    Ok(())
+}
+
+/// SSH 인자 옵션 주입 방지 — `username="-oProxyCommand=calc"` 같은 값이
+/// 하나의 `user@host` 인자로 합쳐져 로컬 명령 실행으로 이어지는 것을 막는다.
+fn validate_ssh_arg(label: &str, value: &str) -> Result<()> {
+    let v = value.trim();
+    if v.is_empty() {
+        return Err(LumError::Security(format!("SSH {label}이 비어있습니다")));
+    }
+    if v.starts_with('-') {
+        return Err(LumError::Security(format!(
+            "SSH {label}은 '-'로 시작할 수 없습니다"
+        )));
+    }
+    if v.contains('@') || v.contains('/') || v.contains('\\') {
+        return Err(LumError::Security(format!(
+            "SSH {label}에 허용되지 않는 문자가 있습니다"
+        )));
+    }
+    if v.chars().any(|c| c.is_whitespace() || c == '\0') {
+        return Err(LumError::Security(format!(
+            "SSH {label}에 공백/제어문자가 포함될 수 없습니다"
+        )));
+    }
     Ok(())
 }
 
@@ -342,6 +393,9 @@ pub async fn spawn_ssh_pty(
     cols: u16,
     rows: u16,
 ) -> Result<()> {
+    // `user@host`를 단일 인자로 넘기므로 두 값 모두 검증해야 옵션 주입을 막을 수 있다.
+    validate_ssh_arg("username", &username)?;
+    validate_ssh_arg("host", &host)?;
     {
         let ptys = state
             .ptys
@@ -478,4 +532,30 @@ pub fn get_completions(cwd: String, partial: String) -> Result<Vec<String>> {
         .collect();
 
     Ok(matches)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_ssh_arg;
+
+    #[test]
+    fn ssh_arg_정상값_허용() {
+        assert!(validate_ssh_arg("username", "deploy").is_ok());
+        assert!(validate_ssh_arg("host", "example.com").is_ok());
+        assert!(validate_ssh_arg("host", "2001:db8::1").is_ok());
+    }
+
+    #[test]
+    fn ssh_arg_옵션주입_거부() {
+        assert!(validate_ssh_arg("username", "-oProxyCommand=calc").is_err());
+        assert!(validate_ssh_arg("host", "-oProxyCommand=calc").is_err());
+    }
+
+    #[test]
+    fn ssh_arg_구분자_공백_거부() {
+        assert!(validate_ssh_arg("username", "a@b").is_err());
+        assert!(validate_ssh_arg("host", "a/b").is_err());
+        assert!(validate_ssh_arg("host", "a b").is_err());
+        assert!(validate_ssh_arg("host", "").is_err());
+    }
 }

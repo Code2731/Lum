@@ -25,6 +25,9 @@ jobs:
       - name: Run Frontend Tests (Vitest)
         run: npm test
 
+      - name: Lint Frontend
+        run: npm run lint
+
       - name: Build Frontend
         run: npm run build
 
@@ -52,8 +55,8 @@ jobs:
 
       - name: Backend Check & Clippy
         # clippy 경고는 안내용으로만 실행. 에러만 CI 실패 유발.
-        # 추후 품질 게이트 강화 시 -D warnings 복원 고려.
-        run: cd src-tauri && cargo check --no-default-features && cargo clippy --no-default-features -- -A warnings
+        # 과거 `-A warnings`는 모든 clippy 경고를 숨겨 정적 검증을 무력화했다 — 제거.
+        run: cd src-tauri && cargo check --no-default-features && cargo clippy --no-default-features
 
       - name: Run Backend Tests
         run: cd src-tauri && cargo test

@@ -45,6 +45,7 @@ const DynamicUIRenderer: React.FC<Props> = ({ code }) => {
         <!DOCTYPE html>
         <html>
           <head>
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://unpkg.com https://cdn.tailwindcss.com; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none';" />
             <script src="https://unpkg.com/react@19/umd/react.production.min.js"></script>
             <script src="https://unpkg.com/react-dom@19/umd/react-dom.production.min.js"></script>
             <script src="https://cdn.tailwindcss.com"></script>
@@ -91,6 +92,8 @@ const DynamicUIRenderer: React.FC<Props> = ({ code }) => {
     }
 
     const handleMessage = (event: MessageEvent) => {
+      // 이 iframe에서 온 메시지만 신뢰 — 다른 window가 오류 상태를 조작하지 못하게.
+      if (event.source !== iframeRef.current?.contentWindow) return;
       if (event.data?.type === 'RENDER_ERROR') {
         setError(event.data.error);
       }

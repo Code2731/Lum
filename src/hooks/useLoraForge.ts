@@ -164,8 +164,18 @@ export function useLoraForge() {
 
   // 이벤트 구독.
   useEffect(() => {
+    let disposed = false;
     const unsubs: Array<() => void> = [];
-    listen<ProgressEvent>("lora_forge_progress", (e) => {
+    function subscribe<T>(event: string, handler: (e: { payload: T }) => void) {
+      listen<T>(event, handler)
+        .then((u) => {
+          if (disposed) u();
+          else unsubs.push(u);
+        })
+        .catch(() => {});
+    }
+
+    subscribe<ProgressEvent>("lora_forge_progress", (e) => {
       const { run_id, line } = e.payload;
       setLiveLogs((prev) => {
         const arr = prev[run_id] ?? [];
@@ -173,24 +183,25 @@ export function useLoraForge() {
         next.push(line);
         return { ...prev, [run_id]: next };
       });
-    }).then((u) => unsubs.push(u));
+    });
 
-    listen<StatusEvent>("lora_forge_status", () => {
+    subscribe<StatusEvent>("lora_forge_status", () => {
       // 상태 전이 — 영속 store에서 다시 로드.
       reload();
       refreshAutoStatus();
-    }).then((u) => unsubs.push(u));
+    });
 
-    listen<AutoEvent>("lora_forge_auto_event", (e) => {
+    subscribe<AutoEvent>("lora_forge_auto_event", (e) => {
       setAutoEvents((prev) => {
         const next = prev.length >= AUTO_EVENT_CAP ? prev.slice(prev.length - AUTO_EVENT_CAP + 1) : prev.slice();
         next.push(e.payload);
         return next;
       });
       refreshAutoStatus();
-    }).then((u) => unsubs.push(u));
+    });
 
     return () => {
+      disposed = true;
       unsubs.forEach((u) => u());
     };
   }, [reload, refreshAutoStatus]);

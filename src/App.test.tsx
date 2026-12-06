@@ -203,25 +203,34 @@ vi.mock("./components/TerminalPane", async () => {
   };
 });
 
-vi.mock("./components/AiBar", () => ({
-  default: ({ value, onChange, onSubmit, onCancel, onClose, disabled, processing }: any) => (
-    <div data-testid="ai-bar-mock">
-      <input
-        data-testid="ai-bar-input"
-        placeholder="AI에게 질문하세요… (Enter 전송 · Esc 닫기)"
-        value={value}
-        disabled={disabled}
-        onChange={(e: any) => onChange(e.target.value)}
-        onKeyDown={(e: any) => {
-          if (e.key === "Enter") { e.preventDefault(); onSubmit(); }
-          if (e.key === "Escape") { e.preventDefault(); onClose(); }
-        }}
-      />
-      {processing && <button data-testid="ai-bar-stop" aria-label="AI 응답 중지" onClick={onCancel}>Stop</button>}
-      <span>Esc 또는 Cmd/Ctrl+Shift+K 로 닫기</span>
-    </div>
-  ),
-}));
+vi.mock("./components/AiBar", async () => {
+  const React = await import("react");
+  return {
+    default: ({ seed, onSubmit, onCancel, onClose, disabled, processing }: any) => {
+      const [value, setValue] = React.useState(seed?.text ?? "");
+      React.useEffect(() => {
+        setValue(seed?.text ?? "");
+      }, [seed?.id]);
+      return (
+        <div data-testid="ai-bar-mock">
+          <input
+            data-testid="ai-bar-input"
+            placeholder="AI에게 질문하세요… (Enter 전송 · Esc 닫기)"
+            value={value}
+            disabled={disabled}
+            onChange={(e: any) => setValue(e.target.value)}
+            onKeyDown={(e: any) => {
+              if (e.key === "Enter") { e.preventDefault(); onSubmit(value); }
+              if (e.key === "Escape") { e.preventDefault(); onClose(); }
+            }}
+          />
+          {processing && <button data-testid="ai-bar-stop" aria-label="AI 응답 중지" onClick={onCancel}>Stop</button>}
+          <span>Esc 또는 Cmd/Ctrl+Shift+K 로 닫기</span>
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock("./components/TabBar", () => ({
   default: ({ onAddTab, onOpenSshModal, onToggleSplitH, onToggleSplitV, activeTab }: any) => (

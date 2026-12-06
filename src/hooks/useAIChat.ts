@@ -277,6 +277,10 @@ export function useAIChat(model: string, getTerminalContext: () => string) {
           ),
         );
       });
+      if (requestIdRef.current !== requestId) {
+        unlistenToken();
+        return;
+      }
       const unlistenRoute = await listen<AiRouteEvent>("ai_route_event", (event) => {
         if (requestIdRef.current !== requestId) return;
         setMessages((prev) =>
@@ -285,6 +289,11 @@ export function useAIChat(model: string, getTerminalContext: () => string) {
           ),
         );
       });
+      if (requestIdRef.current !== requestId) {
+        unlistenToken();
+        unlistenRoute();
+        return;
+      }
       const unlistenRestoreFailure = await listen<string>(EMBEDDED_RESTORE_FAILED_EVENT, (event) => {
         if (requestIdRef.current !== requestId) return;
         embeddedRestoreFailure = event.payload;
@@ -294,11 +303,16 @@ export function useAIChat(model: string, getTerminalContext: () => string) {
           ),
         );
       });
-      unlistenRef.current = () => {
+      const cleanupListeners = () => {
         unlistenToken();
         unlistenRoute();
         unlistenRestoreFailure();
       };
+      if (requestIdRef.current !== requestId) {
+        cleanupListeners();
+        return;
+      }
+      unlistenRef.current = cleanupListeners;
 
     try {
       console.log("[AI] invoking stream_ai_command, context len:", context.length);
@@ -334,7 +348,11 @@ export function useAIChat(model: string, getTerminalContext: () => string) {
           );
         }
       } finally {
-        clearCurrentListener();
+        // 이 요청의 리스너만 해제 — 취소 후 새 요청이 시작됐다면 그 리스너는 건드리지 않는다.
+        cleanupListeners();
+        if (unlistenRef.current === cleanupListeners) {
+          unlistenRef.current = null;
+        }
         if (requestIdRef.current === requestId) {
           isStreamingRef.current = false;
           setStreaming(false);

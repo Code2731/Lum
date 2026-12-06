@@ -317,7 +317,12 @@ function renderHighlightedText(text: string, queries: string[]): React.ReactNode
   }
 
   const sortedQueries = [...queries].sort((a, b) => b.length - a.length);
-  const regex = new RegExp(`(${sortedQueries.map(escapeRegExp).join("|")})`, "gi");
+  const joined = sortedQueries.map(escapeRegExp).join("|");
+  // 사용자 입력으로 만든 정규식이 지나치게 길면 하이라이트를 생략해 UI 정지를 막는다.
+  if (joined.length > 400) {
+    return text;
+  }
+  const regex = new RegExp(`(${joined})`, "gi");
   const parts = text.split(regex);
 
   return parts.map((part, index) => {
@@ -621,11 +626,19 @@ const NotificationCenter: React.FC<Props> = ({
     if (searchMode !== "regex" || !normalizedSearchQuery) {
       return "";
     }
+    const pattern = parsedRegex?.pattern ?? "";
     if (parsedRegex?.errorMessage) {
       return parsedRegex.errorMessage;
     }
+    if (pattern.length > 200) {
+      return "정규식이 너무 깁니다 (최대 200자).";
+    }
+    // 지수적 백트래킹을 유발하는 대표 패턴 (a+)+, (.*)*, (a|b)+ 등을 거부.
+    if (/\([^)]*[*+][^)]*\)[*+]/.test(pattern) || /\([^)]*\|[^)]*\)[*+]/.test(pattern)) {
+      return "성능상 위험한 정규식 패턴입니다. 더 단순한 패턴을 사용하세요.";
+    }
     try {
-      new RegExp(parsedRegex?.pattern ?? "", buildRegexFlags(parsedRegex?.flags ?? ""));
+      new RegExp(pattern, buildRegexFlags(parsedRegex?.flags ?? ""));
       return "";
     } catch (err) {
       return String((err as Error).message);

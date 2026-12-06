@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeBlockId, shortPath, cosineSimilarity } from "./utils";
+import { normalizeBlockId, shortPath, cosineSimilarity, quoteShellPath } from "./utils";
 
 describe("Utility Functions", () => {
   describe("shortPath", () => {
@@ -11,6 +11,30 @@ describe("Utility Functions", () => {
     it("빈 문자열이나 루트 경로는 ~ 또는 적절한 값을 반환해야 함", () => {
       expect(shortPath("")).toBe("~");
       expect(shortPath("/")).toBe("~");
+    });
+  });
+
+  describe("quoteShellPath", () => {
+    it("POSIX는 single quote로 감싸고 내부 quote를 escape한다", () => {
+      expect(quoteShellPath("/tmp/a b", false)).toBe("'/tmp/a b'");
+      expect(quoteShellPath("/tmp/a'b", false)).toBe("'/tmp/a'\\''b'");
+    });
+
+    it("POSIX 메타문자를 리터럴로 유지한다", () => {
+      expect(quoteShellPath("/tmp/$(rm -rf ~)", false)).toBe("'/tmp/$(rm -rf ~)'");
+      expect(quoteShellPath("/tmp/x; calc", false)).toBe("'/tmp/x; calc'");
+    });
+
+    it("Windows는 double quote로 감싸고 위험 문자는 거부한다", () => {
+      expect(quoteShellPath("C:\\Program Files\\a", true)).toBe('"C:\\Program Files\\a"');
+      expect(quoteShellPath("C:\\a&calc", true)).toBe('"C:\\a&calc"');
+      expect(quoteShellPath('C:\\a"b', true)).toBeNull();
+      expect(quoteShellPath("C:\\a%PATH%", true)).toBeNull();
+    });
+
+    it("개행/널이 포함된 경로는 거부한다", () => {
+      expect(quoteShellPath("/tmp/a\nb", false)).toBeNull();
+      expect(quoteShellPath("a\0b", false)).toBeNull();
     });
   });
 

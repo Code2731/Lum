@@ -23,15 +23,26 @@
       }
     ],
     "security": {
-      "csp": null
-    }
-  },
-  "plugins": {
-    "updater": {
-      "pubkey": "PLACEHOLDER_REPLACE_WITH_OUTPUT_OF: npm run tauri signer generate",
-      "endpoints": [
-        "https://github.com/Code2731/Lum/releases/latest/download/latest.json"
-      ]
+      "csp": {
+        "default-src": "'self' customprotocol: asset:",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "img-src": "'self' asset: http://asset.localhost blob: data:",
+        "font-src": "'self' data:",
+        "style-src": "'self' 'unsafe-inline' https://cdn.tailwindcss.com",
+        "script-src": "'self' 'wasm-unsafe-eval' https://unpkg.com https://cdn.tailwindcss.com",
+        "frame-src": "'self' data: blob:",
+        "worker-src": "'self' blob:"
+      },
+      "devCsp": {
+        "default-src": "'self' customprotocol: asset: http://127.0.0.1:* http://localhost:*",
+        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*",
+        "img-src": "'self' asset: http://asset.localhost blob: data:",
+        "font-src": "'self' data:",
+        "style-src": "'self' 'unsafe-inline' https://cdn.tailwindcss.com",
+        "script-src": "'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://unpkg.com https://cdn.tailwindcss.com",
+        "frame-src": "'self' data: blob:",
+        "worker-src": "'self' blob:"
+      }
     }
   },
   "bundle": {

@@ -317,6 +317,9 @@ fn safe_path(cwd: &str, file: &str) -> Result<PathBuf> {
             target.display()
         )));
     }
+    // cwd 안이라도 .git 훅/.lum_* 내부는 금지 — AI 편집 경로로 지속적 코드 실행을 심는 것 방지.
+    crate::path_guard::ensure_not_forbidden_rel(&canonical_base, &canonical_target)
+        .map_err(LumError::Security)?;
     Ok(canonical_target)
 }
 

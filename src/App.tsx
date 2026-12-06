@@ -1,7 +1,8 @@
 import React, { useState, useRef, useCallback, useEffect, useMemo, lazy, Suspense, type SetStateAction } from "react";
 import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from "react-resizable-panels";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { normalizeBlockId, shortPath } from "./utils";
+import { normalizeBlockId, shortPath, quoteShellPath } from "./utils";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { isCancelError, formatAIErrorMessage } from "./utils/errorMessage";
 import { useTerminalBlocks } from "./hooks/useTerminalBlocks";
 import { useAIProcessing } from "./hooks/useAIProcessing";
@@ -482,7 +483,7 @@ const App: React.FC = () => {
   const { actions: quickActions, addAction, updateAction, deleteAction, moveAction } = useQuickActions();
   const { workspaces, loading: wsLoading, loadWorkspaces, saveWorkspace, deleteWorkspace } = useWorkspace();
 
-  const { updateInfo, installing, progress, installError, installUpdate, dismissUpdate } = useUpdateCheck();
+  const { updateInfo, dismissUpdate } = useUpdateCheck();
 
   const [markdownView, setMarkdownView] = useState<MarkdownDocViewState | null>(null);
 
@@ -597,7 +598,13 @@ const App: React.FC = () => {
   const [tabCtxMenu, setTabCtxMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
   const [tabGitInfo, setTabGitInfo] = useState<Record<string, GitTabInfo | null>>({});
   const [viewMode, setViewMode] = useState<ViewMode>("terminal");
-  const [aiInput, setAiInput] = useState("");
+  const [aiBarSeed, setAiBarSeed] = useState<{ id: number; text: string }>({ id: 0, text: "" });
+  const seedAiBar = useCallback((text: string) => {
+    setAiBarSeed((prev) => ({ id: prev.id + 1, text }));
+  }, []);
+  const resetAiBarSeed = useCallback(() => {
+    setAiBarSeed((prev) => ({ id: prev.id + 1, text: "" }));
+  }, []);
   const [showAiBar, setShowAiBar] = useState(false);
   const [dismissedBlockId, setDismissedBlockId] = useState<string | null>(null);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
@@ -633,12 +640,13 @@ const App: React.FC = () => {
   // 백엔드(lib.rs setup)가 윈도우 show + focus 처리, 프론트는 입력 UX 담당.
   useEffect(() => {
     const unlisten = listen<unknown>("quake_invoked", () => {
+      seedAiBar("");
       setShowAiBar(true);
       // 윈도우 포커스 직후 input ref가 mount될 시간 필요
       setTimeout(() => aiInputRef.current?.focus(), 80);
     });
     return () => { unlisten.then((f) => f()); };
-  }, []);
+  }, [seedAiBar]);
 
 
   const recentCmds = useMemo(
@@ -646,11 +654,16 @@ const App: React.FC = () => {
     [cmdBlocks],
   );
 
-  const cmdBlocksLenRef = useRef(0);
+  const lastRecordedStartedAtRef = useRef(0);
   useEffect(() => {
-    if (cmdBlocks.length <= cmdBlocksLenRef.current) return;
-    const newBlocks = cmdBlocks.slice(cmdBlocksLenRef.current);
-    cmdBlocksLenRef.current = cmdBlocks.length;
+    // 길이 기반 cap(200)에 걸리면 기록이 영구 중단되던 문제 수정.
+    // startedAt 기준 delta라서 cap/clearBlocks 후에도 새 블록을 계속 기록한다.
+    const newBlocks = cmdBlocks.filter((b) => b.startedAt > lastRecordedStartedAtRef.current);
+    if (newBlocks.length === 0) return;
+    lastRecordedStartedAtRef.current = Math.max(
+      lastRecordedStartedAtRef.current,
+      ...cmdBlocks.map((b) => b.startedAt),
+    );
     for (const b of newBlocks) {
       if (b.command.trim()) {
         invoke("add_history_entry", {
@@ -955,7 +968,7 @@ const App: React.FC = () => {
     setSelectedBlockId: setResolvedSelectedBlockId,
     setDismissedBlockId,
     setViewMode,
-    setAiInput,
+    setAiInput: seedAiBar,
     setShowAiBar,
     aiInputRef,
     tabs,
@@ -984,13 +997,12 @@ const App: React.FC = () => {
     focusFailedBlock,
   });
 
-  const handleAiSubmit = useCallback(async () => {
-    const cmd = aiInput.trim();
+  const handleAiSubmit = useCallback(async (input: string) => {
+    const cmd = input.trim();
     if (!cmd) return;
     const runId = aiBarRunSeqRef.current + 1;
     aiBarRunSeqRef.current = runId;
     aiBarCancelledRunsRef.current.delete(runId);
-    setAiInput("");
     const blockId = addBlock({ command: cmd, type: "ai" });
     let latestOutput = "";
     try {
@@ -1007,6 +1019,7 @@ const App: React.FC = () => {
       }
       updateBlock(blockId, { status: "completed" });
       setShowAiBar(false);
+      resetAiBarSeed();
     } catch (err) {
       if (aiBarCancelledRunsRef.current.has(runId) || isCancelError(err)) {
         const cancelledMessage = latestOutput.trim()
@@ -1014,17 +1027,18 @@ const App: React.FC = () => {
           : "[사용자에 의해 중지됨]";
         updateBlock(blockId, { output: cancelledMessage, status: "completed" });
         setShowAiBar(false);
+        resetAiBarSeed();
         return;
       }
       const errorMessage = formatAIErrorMessage(err);
       updateBlock(blockId, { output: `오류: ${errorMessage}`, status: "error" });
-      setAiInput(cmd);
+      // 실패 시 입력바를 유지 — AiBar가 draft를 그대로 보유하므로 재입력이 필요 없다.
       setShowAiBar(true);
       setTimeout(() => aiInputRef.current?.focus(), 50);
     } finally {
       aiBarCancelledRunsRef.current.delete(runId);
     }
-  }, [aiInput, selectedModel, addBlock, updateBlock, streamAICommand]);
+  }, [selectedModel, addBlock, updateBlock, streamAICommand, resetAiBarSeed]);
 
   const handleAiBarCancel = useCallback(() => {
     const currentRunId = aiBarRunSeqRef.current;
@@ -1033,7 +1047,8 @@ const App: React.FC = () => {
     }
     cancelStreamAICommand();
     setShowAiBar(false);
-  }, [cancelStreamAICommand]);
+    resetAiBarSeed();
+  }, [cancelStreamAICommand, resetAiBarSeed]);
 
   // 탭 전환 시 healing 초기화
   const addTabWithReset = useCallback(() => { resetHealing(); addTab(); }, [resetHealing, addTab]);
@@ -1077,7 +1092,10 @@ const App: React.FC = () => {
       if (mod && e.shiftKey && !e.altKey && key === "k") {
         e.preventDefault();
         setShowAiBar((v) => {
-          if (!v) setTimeout(() => aiInputRef.current?.focus(), 50);
+          if (!v) {
+            resetAiBarSeed();
+            setTimeout(() => aiInputRef.current?.focus(), 50);
+          }
           return !v;
         });
       }
@@ -1137,6 +1155,7 @@ const App: React.FC = () => {
           return;
         }
         setShowAiBar(false);
+        resetAiBarSeed();
         setTabCtxMenu(null);
         closeOverlays();
       }
@@ -1146,7 +1165,7 @@ const App: React.FC = () => {
       window.removeEventListener("keydown", captureHandler, { capture: true });
       window.removeEventListener("keydown", handler);
     };
-  }, [addTabWithReset, closeTabWithReset, toggleSplit, closeOverlays, activeTabIdRef, setShowCommitPanel, setShowHistorySearch, setShowDiffReview, setShowThemePanel, quickActions, ptyWriteRefs, activePaneIdRef, setShowWorkspace, loadWorkspaces, setShowPalette, navigateCommandBlock, focusFailedBlock, showInspector, closeInspector, openInspectorTab, inspectorCommandMenuIndex, closeInspectorCommandMenu, showInspectorQuickActionsExpanded, closeInspectorQuickActions, handleInspectorTabShortcut]);
+  }, [addTabWithReset, closeTabWithReset, toggleSplit, closeOverlays, activeTabIdRef, setShowCommitPanel, setShowHistorySearch, setShowDiffReview, setShowThemePanel, quickActions, ptyWriteRefs, activePaneIdRef, setShowWorkspace, loadWorkspaces, setShowPalette, navigateCommandBlock, focusFailedBlock, showInspector, closeInspector, openInspectorTab, inspectorCommandMenuIndex, closeInspectorCommandMenu, showInspectorQuickActionsExpanded, closeInspectorQuickActions, handleInspectorTabShortcut, scriptLib.loadScripts, resetAiBarSeed]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const activeTabGitInfo = activeTab ? tabGitInfo[activeTab.id] ?? null : null;
@@ -1304,42 +1323,20 @@ const App: React.FC = () => {
             <span className="text-white/75">
               새 버전 <span className="text-accent font-semibold">v{updateInfo.latest}</span> 출시 — {updateInfo.releaseName}
             </span>
-            {!installing && (
-              <button
-                onClick={installUpdate}
-                className="ml-1 text-accent hover:text-accent/80 font-medium underline underline-offset-2 transition-colors rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:px-1"
-              >
-                지금 설치
-              </button>
-            )}
-            {installing && !progress && (
-              <span className="ml-1 text-white/40">준비 중…</span>
-            )}
-            {installError && (
-              <span className="ml-1 text-red-400 truncate max-w-xs">{installError}</span>
-            )}
+            <button
+              onClick={() => { openUrl(updateInfo.releaseUrl).catch(() => {}); }}
+              className="ml-1 text-accent hover:text-accent/80 font-medium underline underline-offset-2 transition-colors rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:px-1"
+            >
+              릴리스 페이지 열기
+            </button>
             <button
               onClick={dismissUpdate}
-              disabled={installing}
-              className="ml-auto p-1 rounded text-white/40 hover:text-white/70 disabled:opacity-30 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="ml-auto p-1 rounded text-white/40 hover:text-white/70 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               aria-label="알림 닫기"
             >
               <X size={12} />
             </button>
           </div>
-          {installing && progress && progress.total > 0 && (
-            <div className="flex items-center gap-2 text-xs text-white/50 pb-0.5">
-              <div className="flex-1 h-1 bg-white/10 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-accent rounded-full transition-all duration-150"
-                  style={{ width: `${Math.min(100, (progress.downloaded / progress.total) * 100).toFixed(1)}%` }}
-                />
-              </div>
-              <span className="tabular-nums shrink-0">
-                {(progress.downloaded / 1024 / 1024).toFixed(1)} / {(progress.total / 1024 / 1024).toFixed(1)} MB
-              </span>
-            </div>
-          )}
         </motion.div>
       )}
       </AnimatePresence>
@@ -1396,21 +1393,22 @@ const App: React.FC = () => {
                 restoreMainInputFocus();
               }}
               onCdTo={(p) => {
+                const quoted = quoteShellPath(p);
+                if (!quoted) {
+                  notifCenter.addNotification({
+                    type: "command",
+                    title: "경로 차단",
+                    body: "셸 메타문자가 포함된 경로는 cd할 수 없습니다.",
+                  });
+                  return;
+                }
                 const write = ptyWriteRefs.current.get(activePaneIdRef.current);
-                const quoted = p.includes(" ") ? `"${p}"` : p;
                 write?.(`cd ${quoted}\r`);
               }}
               onOpenFile={(p) => {
                 if (maybeOpenMarkdownInViewer(p)) return;
-                const write = ptyWriteRefs.current.get(activePaneIdRef.current);
-                const quoted = p.includes(" ") ? `"${p}"` : p;
-                // Windows: start, Mac: open, Linux: xdg-open
-                const cmd = navigator.userAgent.includes("Windows")
-                  ? `start ${quoted}`
-                  : navigator.userAgent.includes("Mac")
-                    ? `open ${quoted}`
-                    : `xdg-open ${quoted}`;
-                write?.(`${cmd}\r`);
+                // 셸을 거치지 않고 OS 기본 앱으로 연다 — 파일명을 통한 명령 주입 차단.
+                openPath(p).catch(() => {});
               }}
             />
           </div>
@@ -1769,11 +1767,10 @@ const App: React.FC = () => {
         <AnimatePresence>
         {showAiBar && (
           <AiBar
-            value={aiInput}
-            onChange={setAiInput}
+            seed={aiBarSeed}
             onSubmit={handleAiSubmit}
             onCancel={handleAiBarCancel}
-            onClose={() => setShowAiBar(false)}
+            onClose={() => { setShowAiBar(false); resetAiBarSeed(); }}
             disabled={isProcessing}
             processing={isProcessing}
             inputRef={aiInputRef}

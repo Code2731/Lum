@@ -164,9 +164,18 @@ pub async fn check_repo_status(repos: Vec<RepoQuery>) -> Result<Vec<RepoStatus>>
 
 #[command]
 pub async fn delete_model(model_id: String) -> Result<()> {
-    let dir = models_dir()?.join(&model_id);
+    // 경로 검증 — `../..`나 절대경로로 홈/루트를 통째로 지우는 사고 방지.
+    // 같은 파일의 mistral_setup::delete_mistral_model과 동일한 정책.
+    let root = models_dir()?;
+    let dir = crate::path_guard::safe_join_child(&root, &model_id).map_err(LumError::Security)?;
     if dir.exists() {
-        std::fs::remove_dir_all(&dir)?;
+        // canonicalize 후 루트 하위인지 재확인 — 폴더 심볼릭 링크로 밖을 가리키는 경우 차단.
+        let canonical_root =
+            std::fs::canonicalize(&root).map_err(|e| LumError::Io(e.to_string()))?;
+        let canonical_dir = std::fs::canonicalize(&dir).map_err(|e| LumError::Io(e.to_string()))?;
+        crate::path_guard::ensure_within(&canonical_root, &canonical_dir)
+            .map_err(LumError::Security)?;
+        std::fs::remove_dir_all(&canonical_dir)?;
     }
     Ok(())
 }
@@ -238,7 +247,8 @@ pub async fn download_model(
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
-    let folder_name = repo_id.replace('/', "--");
+    // repo_id에 `..`/절대경로/백슬래시가 섞이면 모델 루트 밖에 파일을 쓰게 된다.
+    let folder_name = crate::path_guard::repo_folder_name(&repo_id).map_err(LumError::Security)?;
     let out_dir = models_dir()?.join(&folder_name);
     tokio::fs::create_dir_all(&out_dir)
         .await

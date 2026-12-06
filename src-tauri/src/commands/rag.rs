@@ -530,31 +530,30 @@ pub async fn index_project(root_path: String, model: String) -> Result<IndexResu
         disk_files.insert(rel_path, mtime);
     }
 
-    // 증분 diff
-    let mut memory = SemanticMemory::load();
-    let diff = diff_files(&disk_files, &memory.file_mtimes);
+    // 증분 diff — 읽기용 스냅샷. 실제 병합은 임베딩 후 최신 store를 다시 읽어 수행한다.
+    let snapshot = SemanticMemory::load();
+    let diff = diff_files(&disk_files, &snapshot.file_mtimes);
     let skipped = diff.unchanged.len();
     let removed = diff.deleted.len();
 
-    // 변경·삭제된 파일의 기존 청크 제거
-    let invalidate: HashSet<&str> = diff
+    // 이후 단계에서도 써야 하므로 소유권 있는 컬렉션으로 복제.
+    let invalidate: HashSet<String> = diff
         .changed
         .iter()
         .chain(diff.deleted.iter())
-        .map(|s| s.as_str())
+        .cloned()
         .collect();
-    if !invalidate.is_empty() {
-        memory
-            .entries
-            .retain(|e| !e.file.as_deref().map_or(false, |f| invalidate.contains(f)));
-    }
-    for rel_path in &diff.deleted {
-        memory.file_mtimes.remove(rel_path);
-    }
+    let deleted_files: Vec<String> = diff.deleted.clone();
 
     // 변경·신규 파일 청킹 — (chunk_content, rel_path) 쌍으로 수집
-    let to_process: Vec<String> = diff.changed.into_iter().chain(diff.added).collect();
+    let to_process: Vec<String> = diff
+        .changed
+        .iter()
+        .chain(diff.added.iter())
+        .cloned()
+        .collect();
     let mut chunk_pairs: Vec<(String, String)> = Vec::new();
+    let mut short_mtimes: HashMap<String, u64> = HashMap::new();
 
     for rel_path in &to_process {
         let path = std::path::Path::new(&root_path).join(rel_path);
@@ -562,9 +561,9 @@ pub async fn index_project(root_path: String, model: String) -> Result<IndexResu
             continue;
         };
         if text.chars().count() < 10 {
-            // 청크 없는 짧은 파일 — mtime만 갱신.
+            // 청크 없는 짧은 파일 — 병합 단계에서 mtime만 갱신.
             if let Some(&mtime) = disk_files.get(rel_path) {
-                memory.file_mtimes.insert(rel_path.clone(), mtime);
+                short_mtimes.insert(rel_path.clone(), mtime);
             }
             continue;
         }
@@ -600,6 +599,21 @@ pub async fn index_project(root_path: String, model: String) -> Result<IndexResu
     let embeddings = join_all(futures).await;
     let chunk_count = embeddings.iter().filter(|e| e.is_some()).count();
 
+    // 병합 — 임베딩 await 동안 다른 커맨드가 store를 갱신했을 수 있으므로
+    // 최신 파일을 다시 읽고 변경분만 반영한다(lost update 방지).
+    let _guard = crate::memory::store_lock();
+    let mut memory = SemanticMemory::load();
+
+    // 변경·삭제된 파일의 기존 청크 제거(재적용).
+    if !invalidate.is_empty() {
+        memory
+            .entries
+            .retain(|e| !e.file.as_deref().map_or(false, |f| invalidate.contains(f)));
+    }
+    for rel_path in &deleted_files {
+        memory.file_mtimes.remove(rel_path);
+    }
+
     let mut embedded_files: HashSet<String> = HashSet::new();
     for ((content, file), embedding) in chunk_pairs.into_iter().zip(embeddings) {
         if let Some(emb) = embedding {
@@ -613,6 +627,11 @@ pub async fn index_project(root_path: String, model: String) -> Result<IndexResu
         }
     }
 
+    // 짧은 파일 mtime 갱신.
+    for (rel_path, mtime) in &short_mtimes {
+        memory.file_mtimes.insert(rel_path.clone(), *mtime);
+    }
+
     // 임베딩 성공 파일만 mtime 갱신 — 서버 장애로 전체 실패 시 갱신 안 함 → 다음 run 재시도.
     for rel_path in &to_process {
         if embedded_files.contains(rel_path.as_str()) {
@@ -622,10 +641,25 @@ pub async fn index_project(root_path: String, model: String) -> Result<IndexResu
         }
     }
 
-    // 최신 5000개만 보존
+    // 최신 5000개만 보존 — eviction된 파일의 mtime도 함께 정리해
+    // "mtime은 최신이라 재인덱싱은 안 되고 청크는 없는" 영구 공백을 막는다.
     if memory.entries.len() > 5000 {
         let keep = memory.entries.len() - 5000;
-        memory.entries.drain(0..keep);
+        let evicted: Vec<String> = memory
+            .entries
+            .drain(0..keep)
+            .filter_map(|e| e.file)
+            .collect();
+        let retained: HashSet<String> = memory
+            .entries
+            .iter()
+            .filter_map(|e| e.file.clone())
+            .collect();
+        for file in evicted {
+            if !retained.contains(&file) {
+                memory.file_mtimes.remove(&file);
+            }
+        }
     }
 
     memory.save().map_err(|e| e.to_string())?;

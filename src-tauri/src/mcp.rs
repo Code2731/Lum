@@ -11,15 +11,20 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
+    mpsc::{self, Receiver, RecvTimeoutError},
     Arc, Mutex,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CONFIG_FILE: &str = ".lum_mcp.json";
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 const HANDSHAKE_TIMEOUT_MS: u64 = 5000;
 const CALL_TIMEOUT_MS: u64 = 30000;
 const INSTALL_VERIFY_TIMEOUT_MS: u64 = 45000;
+/// MCP 응답 한 줄 상한 — 악성/버그 서버가 newline 없이 무한 데이터를 보내는 것 방지.
+const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
+/// stderr에서 보관할 최근 줄 수 (오류 메시지에 첨부).
+const STDERR_TAIL_LINES: usize = 20;
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -216,14 +221,38 @@ fn validate_required_env(required: &[String], env: &HashMap<String, String>) -> 
 pub struct McpProcess {
     child: Child,
     stdin: std::process::ChildStdin,
-    reader: BufReader<std::process::ChildStdout>,
+    /// stdout 리더 스레드가 보내는 줄 단위 채널 — `recv_timeout`으로 실제 타임아웃 강제.
+    rx: Receiver<Result<String, String>>,
+    stderr_tail: Arc<Mutex<Vec<String>>>,
     initialized: bool,
     next_id: AtomicU64,
+}
+
+impl Drop for McpProcess {
+    fn drop(&mut self) {
+        // std::process::Child의 Drop은 kill하지 않는다 — 핸드셰이크 실패/경쟁 패자
+        // 프로세스가 orphan으로 누적되지 않게 명시적으로 정리.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 impl McpProcess {
     fn next_request_id(&self) -> u64 {
         self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn stderr_suffix(&self) -> String {
+        let tail = self
+            .stderr_tail
+            .lock()
+            .map(|buf| buf.join("\n"))
+            .unwrap_or_default();
+        if tail.trim().is_empty() {
+            String::new()
+        } else {
+            format!("\n[stderr]\n{tail}")
+        }
     }
 }
 
@@ -270,26 +299,42 @@ fn rpc_notify(process: &mut McpProcess, method: &str, params: Value) -> Result<(
 }
 
 /// 주어진 id의 응답만 반환. 다른 id·notification은 스킵. 타임아웃 경과 시 에러.
+/// 줄 읽기는 별도 스레드가 담당하므로 newline 없이 멈춘 서버도 실제로 타임아웃된다.
 fn read_response_with_timeout(
     process: &mut McpProcess,
     target_id: u64,
     timeout_ms: u64,
 ) -> Result<Value, String> {
-    let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms);
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     loop {
-        if std::time::Instant::now() >= deadline {
-            return Err(format!("MCP 응답 타임아웃 ({} ms)", timeout_ms));
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(format!(
+                "MCP 응답 타임아웃 ({} ms){}",
+                timeout_ms,
+                process.stderr_suffix()
+            ));
         }
-        let mut line = String::new();
-        let n = process
-            .reader
-            .read_line(&mut line)
-            .map_err(|e| format!("MCP stdout 읽기 실패: {}", e))?;
-        if n == 0 {
-            return Err("MCP 서버가 stdout을 닫음 (프로세스 종료)".into());
-        }
-        if let Some(result) = match_response(line.trim(), target_id) {
-            return result;
+        match process.rx.recv_timeout(deadline - now) {
+            Ok(Ok(line)) => {
+                if let Some(result) = match_response(line.trim(), target_id) {
+                    return result;
+                }
+            }
+            Ok(Err(e)) => return Err(format!("{e}{}", process.stderr_suffix())),
+            Err(RecvTimeoutError::Timeout) => {
+                return Err(format!(
+                    "MCP 응답 타임아웃 ({} ms){}",
+                    timeout_ms,
+                    process.stderr_suffix()
+                ));
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(format!(
+                    "MCP 서버가 stdout을 닫음 (프로세스 종료){}",
+                    process.stderr_suffix()
+                ));
+            }
         }
     }
 }
@@ -312,12 +357,43 @@ fn match_response(line: &str, target_id: u64) -> Option<Result<Value, String>> {
 
 // ─── 서버 수명 관리 ───────────────────────────────────────────────────────────
 
+/// newline까지 읽되 `cap` 바이트를 넘으면 에러. 무제한 `read_line` 메모리 고갈 방지.
+fn read_line_capped<R: BufRead>(
+    reader: &mut R,
+    out: &mut String,
+    cap: usize,
+) -> std::io::Result<usize> {
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            break;
+        }
+        let newline = buf.iter().position(|&b| b == b'\n');
+        let take = newline.map(|p| p + 1).unwrap_or(buf.len());
+        if bytes.len() + take > cap {
+            reader.consume(take);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("MCP 응답 한 줄이 {cap} bytes를 초과했습니다"),
+            ));
+        }
+        bytes.extend_from_slice(&buf[..take]);
+        reader.consume(take);
+        if newline.is_some() {
+            break;
+        }
+    }
+    *out = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(bytes.len())
+}
+
 fn spawn_server(spec: &McpServerSpec) -> Result<McpProcess, String> {
     let mut cmd = Command::new(&spec.command);
     cmd.args(&spec.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
@@ -332,10 +408,55 @@ fn spawn_server(spec: &McpServerSpec) -> Result<McpProcess, String> {
         .map_err(|e| format!("MCP 서버 '{}' spawn 실패: {}", spec.name, e))?;
     let stdin = child.stdin.take().ok_or("stdin 없음")?;
     let stdout = child.stdout.take().ok_or("stdout 없음")?;
+    let stderr = child.stderr.take();
+
+    // stdout 리더 스레드 — 요청 타임아웃이 실효를 가지려면 읽기를 분리해야 한다.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let mut line = String::new();
+            match read_line_capped(&mut reader, &mut line, MAX_LINE_BYTES) {
+                Ok(0) => {
+                    let _ = tx.send(Err("MCP 서버가 stdout을 닫음 (프로세스 종료)".into()));
+                    break;
+                }
+                Ok(_) => {
+                    if tx.send(Ok(line)).is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(format!("MCP stdout 읽기 실패: {e}")));
+                    break;
+                }
+            }
+        }
+    });
+
+    // stderr 최근 N줄 보관 — 이전에는 null로 버려 디버깅이 불가능했다.
+    let stderr_tail = Arc::new(Mutex::new(Vec::<String>::new()));
+    if let Some(stderr) = stderr {
+        let tail = Arc::clone(&stderr_tail);
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Ok(mut buf) = tail.lock() {
+                    buf.push(line);
+                    if buf.len() > STDERR_TAIL_LINES {
+                        let keep = buf.len() - STDERR_TAIL_LINES;
+                        buf.drain(0..keep);
+                    }
+                }
+            }
+        });
+    }
+
     Ok(McpProcess {
         child,
         stdin,
-        reader: BufReader::new(stdout),
+        rx,
+        stderr_tail,
         initialized: false,
         next_id: AtomicU64::new(1),
     })
@@ -373,7 +494,12 @@ fn acquire_server(
     }
     // 새로 spawn — outer 락 밖에서 비용 큰 작업 수행 후 락 재획득해 insert
     let mut proc = spawn_server(spec)?;
-    ensure_initialized(&mut proc)?;
+    if let Err(e) = ensure_initialized(&mut proc) {
+        // Drop이 kill하지만, orphan 누적을 막기 위해 명시적으로도 정리한다.
+        let _ = proc.child.kill();
+        let _ = proc.child.wait();
+        return Err(e);
+    }
     let arc = Arc::new(Mutex::new(proc));
     let mut servers = state
         .servers

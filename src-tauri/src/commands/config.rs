@@ -6,6 +6,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const CONFIG_FILE: &str = ".lum_config.json";
 static CONFIG_WRITE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+/// 설정 read-modify-write 직렬화 — 동시 저장 시 나중 저장이 앞선 변경을 덮어쓰는 lost update 방지.
+static CONFIG_MUTATION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub fn config_mutation_lock() -> std::sync::MutexGuard<'static, ()> {
+    CONFIG_MUTATION_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
 
 #[cfg(test)]
 thread_local! {
@@ -35,6 +43,9 @@ pub struct AppConfig {
     pub xllm_api_key: Option<String>,
     /// Gemini API 키 — 클라우드 폴백용 (선택)
     pub gemini_api_key: Option<String>,
+    /// Phase 144 — 클라우드(Gemini) 전송 동의. opt-in, 기본 false.
+    /// false면 gemini-* 호출을 거부해 "온디바이스" 프라이버시 모트를 지킨다.
+    pub cloud_consent: Option<bool>,
     pub p2p_enabled: Option<bool>,
     /// TabbyAPI Admin 키 (모델 관리 API용)
     pub xllm_admin_key: Option<String>,
@@ -295,6 +306,7 @@ pub fn check_onboarding_complete() -> Result<bool> {
 
 #[tauri::command]
 pub fn complete_onboarding() -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.onboarding_completed = Some(true);
     save_config(&config)
@@ -307,6 +319,7 @@ pub fn save_safety_mode(mode: String) -> Result<()> {
     if !valid {
         return Err(LumError::Config(format!("알 수 없는 safety_mode: {mode}")));
     }
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.safety_mode = Some(mode);
     // 모드 바뀌면 override 초기화 (명시적 슬라이더 조정 전까지 모드 기본값 적용)
@@ -317,6 +330,7 @@ pub fn save_safety_mode(mode: String) -> Result<()> {
 /// Phase 71: VRAM 상한 오버라이드 슬라이더 (0.50 ~ 0.95)
 #[tauri::command]
 pub fn save_vram_cap_override(cap: Option<f32>) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.vram_cap_override = cap.map(|c| c.clamp(0.50, 0.95));
     save_config(&config)
@@ -325,6 +339,7 @@ pub fn save_vram_cap_override(cap: Option<f32>) -> Result<()> {
 /// 모델 다운로드 저장 경로 변경 — None이면 기본 `~/.lum_mistral_models` 복원
 #[tauri::command]
 pub fn save_model_download_dir(dir: Option<String>) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.model_download_dir = dir;
     save_config(&config)
@@ -336,6 +351,7 @@ pub fn save_capability_toggles(
     vision_enabled: Option<bool>,
     show_reasoning: Option<bool>,
 ) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.vision_enabled = vision_enabled;
     config.show_reasoning = show_reasoning;
@@ -355,6 +371,7 @@ pub fn save_xllm_settings(
     speculative_n_draft: Option<u32>,
 ) -> Result<()> {
     use tauri::Emitter;
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.cache_mode = cache_mode;
     config.coding_model = coding_model;
@@ -371,6 +388,7 @@ pub fn save_xllm_settings(
 /// Quick Actions 저장
 #[tauri::command]
 pub fn save_quick_actions(actions: Vec<QuickAction>) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.quick_actions = Some(actions);
     save_config(&config)
@@ -379,14 +397,25 @@ pub fn save_quick_actions(actions: Vec<QuickAction>) -> Result<()> {
 /// HuggingFace 토큰 저장 — 빈 문자열이면 삭제
 #[tauri::command]
 pub fn save_hf_token(token: String) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.hf_token = if token.is_empty() { None } else { Some(token) };
+    save_config(&config)
+}
+
+/// Phase 144 — 클라우드(Gemini) 전송 동의 저장. 기본 false(opt-in).
+#[tauri::command]
+pub fn save_cloud_consent(allow: bool) -> Result<()> {
+    let _guard = config_mutation_lock();
+    let mut config = load_config()?;
+    config.cloud_consent = Some(allow);
     save_config(&config)
 }
 
 /// Ollama 서버 URL + 모델 저장
 #[tauri::command]
 pub fn save_ollama_settings(base_url: Option<String>, model: Option<String>) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.ollama_base_url = base_url.filter(|s| !s.is_empty());
     config.ollama_model = model.filter(|s| !s.is_empty());
@@ -396,6 +425,7 @@ pub fn save_ollama_settings(base_url: Option<String>, model: Option<String>) -> 
 /// Phase 128: xLLM(OpenAI 호환) 서버 URL만 단독 갱신. None/빈 문자열이면 제거(기본값 8080 폴백).
 #[tauri::command]
 pub fn save_xllm_base_url(base_url: Option<String>) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.xllm_base_url = base_url
         .map(|s| s.trim().trim_end_matches('/').to_string())
@@ -415,6 +445,7 @@ pub fn save_auto_lora_settings(
     lr: Option<f32>,
     auto_load: Option<bool>,
 ) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     if enabled.is_some() {
         config.auto_lora_enabled = enabled;
@@ -461,6 +492,7 @@ pub fn save_auto_lora_settings(
 /// Phase 121: 툴바 고급 모드 토글 영속.
 #[tauri::command]
 pub fn save_toolbar_show_advanced(show: bool) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.toolbar_show_advanced = Some(show);
     save_config(&config)
@@ -473,6 +505,7 @@ pub fn mark_advanced_feature_seen(feature_id: String) -> Result<()> {
     if id.is_empty() {
         return Err(LumError::Config("feature_id 비어있음".into()));
     }
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     let mut seen = config.ui_seen_advanced_features.unwrap_or_default();
     if !seen.iter().any(|s| s == id) {
@@ -493,6 +526,7 @@ pub fn save_ui_preferences(
     show_input_toolbelt_tip: Option<bool>,
     ui_compact_toolbar: Option<bool>,
 ) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     if show_file_explorer.is_some() {
         config.ui_show_file_explorer = show_file_explorer;
@@ -530,6 +564,7 @@ pub fn save_ui_preferences(
 /// Phase 130-A: ReAct 데스크톱 도구 활성화 토글 저장.
 #[tauri::command]
 pub fn save_react_desktop_tools_enabled(enabled: bool) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.react_desktop_tools_enabled = Some(enabled);
     save_config(&config)
@@ -538,6 +573,7 @@ pub fn save_react_desktop_tools_enabled(enabled: bool) -> Result<()> {
 /// Phase 142: SCIP 정밀 도구 opt-in 토글 저장.
 #[tauri::command]
 pub fn save_react_scip_tools_enabled(enabled: bool) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.react_scip_tools_enabled = Some(enabled);
     save_config(&config)
@@ -546,6 +582,7 @@ pub fn save_react_scip_tools_enabled(enabled: bool) -> Result<()> {
 /// Phase 133: ReAct Reflexion(자기검토) 활성화 토글 저장.
 #[tauri::command]
 pub fn save_react_reflexion_enabled(enabled: bool) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.react_reflexion_enabled = Some(enabled);
     save_config(&config)
@@ -554,6 +591,7 @@ pub fn save_react_reflexion_enabled(enabled: bool) -> Result<()> {
 /// Phase 129: ReAct 도구 화이트리스트 저장.
 #[tauri::command]
 pub fn save_react_tool_whitelist(whitelist: Vec<String>) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     let list: Vec<String> = whitelist
         .into_iter()
@@ -576,6 +614,7 @@ fn normalize_recall_backend_for_storage(raw: Option<&str>) -> Option<String> {
 
 #[tauri::command]
 pub fn save_recall_vector_backend(backend: Option<String>) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.recall_vector_backend = normalize_recall_backend_for_storage(backend.as_deref());
     save_config(&config)
@@ -589,6 +628,7 @@ pub fn save_terminal_appearance(
     font_family: Option<String>,
     opacity: Option<f64>,
 ) -> Result<()> {
+    let _guard = config_mutation_lock();
     let mut config = load_config()?;
     config.theme = theme;
     config.font_size = font_size;

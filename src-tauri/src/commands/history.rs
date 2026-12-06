@@ -1,9 +1,18 @@
 use crate::commands::config::{load_config, XLLM_DEFAULT_URL};
 use crate::commands::rag::embed;
 use crate::commands::recall_backend;
+use crate::fs_atomic;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// read-modify-write 직렬화 — 완료된 명령들이 동시에 기록될 때 lost update 방지.
+static HISTORY_LOCK: Mutex<()> = Mutex::new(());
+
+fn store_lock() -> std::sync::MutexGuard<'static, ()> {
+    HISTORY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct HistoryEntry {
@@ -31,10 +40,9 @@ fn load() -> HistoryStore {
         .unwrap_or_default()
 }
 
-fn save(store: &HistoryStore) {
-    if let Ok(json) = serde_json::to_string(store) {
-        let _ = fs::write(history_path(), json);
-    }
+fn save(store: &HistoryStore) -> Result<(), String> {
+    let json = serde_json::to_string(store).map_err(|e| e.to_string())?;
+    fs_atomic::atomic_write_str(&history_path(), &json).map_err(|e| e.to_string())
 }
 
 /// 커맨드 블록 완료 시 임베딩 생성 + 히스토리 저장
@@ -61,7 +69,7 @@ pub async fn add_history_entry(
 
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_secs();
 
     let entry = HistoryEntry {
@@ -73,13 +81,14 @@ pub async fn add_history_entry(
         embedding,
     };
 
+    // 임베딩 await 이후 짧게 락 — 다른 완료 명령의 추가분을 덮어쓰지 않는다.
+    let _guard = store_lock();
     let mut store = load();
     store.entries.push(entry);
     if store.entries.len() > 2000 {
         store.entries.drain(0..store.entries.len() - 2000);
     }
-    save(&store);
-    Ok(())
+    save(&store)
 }
 
 /// 자연어 쿼리로 시맨틱 히스토리 검색
@@ -139,25 +148,27 @@ pub fn search_history_raw() -> Vec<HistoryEntry> {
 
 /// Phase 118 — id 매칭으로 일괄 삭제. 반환: 삭제된 개수.
 pub fn forget_by_ids(ids: &[String]) -> usize {
+    let _guard = store_lock();
     let mut store = load();
     let before = store.entries.len();
     let id_set: std::collections::HashSet<&str> = ids.iter().map(|s| s.as_str()).collect();
     store.entries.retain(|e| !id_set.contains(e.id.as_str()));
     let removed = before - store.entries.len();
     if removed > 0 {
-        save(&store);
+        let _ = save(&store);
     }
     removed
 }
 
 /// Phase 118 — 지정 timestamp(초) 이전 항목 삭제.
 pub fn forget_before(ts_s: u64) -> usize {
+    let _guard = store_lock();
     let mut store = load();
     let before = store.entries.len();
     store.entries.retain(|e| e.timestamp >= ts_s);
     let removed = before - store.entries.len();
     if removed > 0 {
-        save(&store);
+        let _ = save(&store);
     }
     removed
 }

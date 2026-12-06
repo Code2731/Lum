@@ -4,8 +4,10 @@ pub mod burn_inference;
 pub mod commands;
 pub mod desktop;
 pub mod error;
+pub mod fs_atomic;
 pub mod mcp;
 pub mod memory;
+pub mod path_guard;
 pub mod platform;
 pub mod sandbox;
 pub mod swarm;
@@ -56,8 +58,6 @@ pub fn run() {
             }
         })
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
@@ -175,6 +175,7 @@ pub fn run() {
             commands::config::save_terminal_appearance,
             commands::config::save_quick_actions,
             commands::config::save_hf_token,
+            commands::config::save_cloud_consent,
             commands::config::check_onboarding_complete,
             commands::config::complete_onboarding,
             // Phase 71: 안전 모드 + VRAM 캡
@@ -257,7 +258,6 @@ pub fn run() {
             commands::context::parent_directory,
             // Updater
             commands::updater::check_for_update,
-            commands::updater::install_update,
             // xLLM 모델 관리
             commands::xllm::get_xllm_model_info,
             commands::xllm::switch_xllm_model,

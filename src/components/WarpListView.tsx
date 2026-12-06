@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, memo } from "react";
 import { createPortal } from "react-dom";
 import { CheckCircle2, XCircle, Clock, ChevronDown, ChevronRight, Copy, TerminalSquare, Search, MoreHorizontal, Share2, RotateCcw } from "lucide-react";
 import { ActionFlowBar } from "@/components/ui/action-flow-bar";
@@ -2320,6 +2320,9 @@ const WarpListView: React.FC<Props> = ({
             key={b.id}
             ref={(el) => { blockRowRefs.current[b.id] = el; }}
             aria-selected={isSelected}
+            // M24 완화: 화면 밖 블록의 레이아웃/페인트를 브라우저가 건너뛰게 한다.
+            // Virtuoso 전면 도입은 blockRowRefs/scrollIntoView 결합 때문에 후속 과제로 남긴다.
+            style={{ contentVisibility: "auto", containIntrinsicSize: "120px" } as React.CSSProperties}
             className={`relative rounded-xl border ${
               ok ? "border-white/8 bg-white/[0.018]" : "border-red-500/20 bg-red-500/[0.03]"
             }`}
@@ -2837,4 +2840,4 @@ const RiskBadge: React.FC<{ risk: TimelineRisk }> = ({ risk }) => {
   return <span className={`text-xs px-1 py-0.5 rounded border ${cls}`}>{label}</span>;
 };
 
-export default WarpListView;
+export default memo(WarpListView);

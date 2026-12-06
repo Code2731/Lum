@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useCallback, useState, useMemo } from "react";
+import React, { useEffect, useRef, useCallback, useState, useMemo, memo } from "react";
 import { Terminal } from "@xterm/xterm";
 import type { IDecoration } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -698,8 +698,8 @@ const TerminalPane: React.FC<Props> = ({
       if (explainDebounceRef.current) clearTimeout(explainDebounceRef.current);
       promptDecorationRef.current?.dispose();
       promptDecorationRef.current = null;
-      unlistenData.then((fn) => fn());
-      unlistenExit.then((fn) => fn());
+      unlistenData.then((fn) => fn()).catch(() => {});
+      unlistenExit.then((fn) => fn()).catch(() => {});
       resizeObserver.disconnect();
       window.removeEventListener("resize", doFitAndResize);
       term.dispose();
@@ -2684,4 +2684,4 @@ const TerminalPane: React.FC<Props> = ({
   );
 };
 
-export default TerminalPane;
+export default memo(TerminalPane);

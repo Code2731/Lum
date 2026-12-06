@@ -7,6 +7,7 @@
 // 진행률은 tauri 이벤트 `lora_forge_progress` / `lora_forge_status` 로 emit.
 
 use crate::error::{LumError, Result};
+use crate::fs_atomic;
 use crate::platform;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -82,16 +83,35 @@ struct ForgeStore {
 }
 
 fn load_store() -> ForgeStore {
-    std::fs::read_to_string(runs_index_path())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    let path = runs_index_path();
+    let Ok(data) = std::fs::read_to_string(&path) else {
+        return ForgeStore::default();
+    };
+    match serde_json::from_str(&data) {
+        Ok(store) => store,
+        Err(err) => {
+            // 손상된 인덱스를 백업 — 다음 로드에서 조용히 사라지는 것 방지.
+            let backup = path.with_extension("json.bak");
+            let _ = std::fs::copy(&path, &backup);
+            eprintln!(
+                "lora_forge store parse error: {err} (backup: {})",
+                backup.display()
+            );
+            ForgeStore::default()
+        }
+    }
+}
+
+/// read-modify-write 직렬화 — finalize/remove/cursor 갱신이 동시에 일어날 때 유실 방지.
+static FORGE_STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn store_lock() -> std::sync::MutexGuard<'static, ()> {
+    FORGE_STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn save_store(store: &ForgeStore) -> Result<()> {
     let json = serde_json::to_string_pretty(store).map_err(|e| LumError::Io(e.to_string()))?;
-    std::fs::write(runs_index_path(), json).map_err(|e| LumError::Io(e.to_string()))?;
-    Ok(())
+    fs_atomic::atomic_write_str(&runs_index_path(), &json).map_err(|e| LumError::Io(e.to_string()))
 }
 
 // ── In-memory state: cancel 채널 + live log buffer ──────────────────────
@@ -252,6 +272,14 @@ async fn start_internal(
 ) -> Result<ForgeRun> {
     validate_opts(&opts)?;
 
+    // M7: 사용자 경로도 동시 실행을 막는다 — GPU 학습 두 개가 동시에 뜨면 VRAM/OOM 폭주.
+    // auto 경로는 호출 전에 한 번 더 검사하지만, 사용자 버튼 연타는 여기서 차단된다.
+    if any_running() {
+        return Err(LumError::Io(
+            "이미 학습이 실행 중입니다. 완료 또는 취소 후 다시 시도하세요.".into(),
+        ));
+    }
+
     // 데이터셋 경로 결정 — 명시되지 않으면 healing chatml을 자동 export.
     let dataset_path = match opts
         .dataset_path
@@ -305,11 +333,18 @@ async fn start_internal(
     };
 
     // 영속(상위에 insert) — UI가 즉시 새 run을 표시.
-    let mut store = load_store();
-    store.runs.insert(0, run.clone());
-    save_store(&store)?;
+    {
+        let _guard = store_lock();
+        let mut store = load_store();
+        store.runs.insert(0, run.clone());
+        save_store(&store)?;
+    }
 
-    spawn_training(app, run.clone(), auto_mode)?;
+    // M8: spawn 실패 시 store에 Running으로 남은 유령 run을 Failed로 정리.
+    if let Err(e) = spawn_training(app.clone(), run.clone(), auto_mode) {
+        finalize_run(&run.id, ForgeStatus::Failed, None);
+        return Err(e);
+    }
     Ok(run)
 }
 
@@ -504,6 +539,7 @@ fn spawn_training(app: AppHandle, run: ForgeRun, auto_mode: Option<AutoMode>) ->
 }
 
 fn advance_auto_cursor(candidate_ms: u64) {
+    let _guard = store_lock();
     let mut store = load_store();
     if candidate_ms > store.auto_train_cursor_ms {
         store.auto_train_cursor_ms = candidate_ms;
@@ -613,6 +649,7 @@ fn emit_auto_event(app: &AppHandle, payload: serde_json::Value) {
 
 fn finalize_run(run_id: &str, status: ForgeStatus, exit_code: Option<i32>) {
     let tail = drain_log(run_id);
+    let _guard = store_lock();
     let mut store = load_store();
     if let Some(r) = store.runs.iter_mut().find(|r| r.id == run_id) {
         r.status = status;
@@ -640,13 +677,16 @@ pub fn lora_forge_remove(run_id: String) -> Result<()> {
     if let Some(tx) = lock_cancels().remove(&run_id) {
         let _ = tx.send(());
     }
-    let mut store = load_store();
-    let before = store.runs.len();
-    store.runs.retain(|r| r.id != run_id);
-    if store.runs.len() == before {
-        return Err(LumError::Io(format!("run을 찾을 수 없습니다: {run_id}")));
+    {
+        let _guard = store_lock();
+        let mut store = load_store();
+        let before = store.runs.len();
+        store.runs.retain(|r| r.id != run_id);
+        if store.runs.len() == before {
+            return Err(LumError::Io(format!("run을 찾을 수 없습니다: {run_id}")));
+        }
+        save_store(&store)?;
     }
-    save_store(&store)?;
     let _ = std::fs::remove_dir_all(runs_dir().join(&run_id));
     Ok(())
 }

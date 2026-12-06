@@ -1,8 +1,18 @@
 use crate::commands::recall_backend;
+use crate::fs_atomic;
 use crate::platform;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::sync::Mutex;
+
+/// read-modify-write 직렬화 — `add_to_memory`와 RAG 인덱싱이 동시에 실행될 때
+/// 나중 저장이 앞선 변경을 덮어쓰는 lost update를 막는다.
+static MEMORY_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn store_lock() -> std::sync::MutexGuard<'static, ()> {
+    MEMORY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MemoryEntry {
@@ -25,17 +35,25 @@ pub struct SemanticMemory {
 impl SemanticMemory {
     pub fn load() -> Self {
         let path = platform::home_dir().join(".lum_memory.json");
-        if let Ok(data) = fs::read_to_string(path) {
-            serde_json::from_str(&data).unwrap_or_default()
-        } else {
-            Self::default()
+        let Ok(data) = fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        match serde_json::from_str(&data) {
+            Ok(memory) => memory,
+            Err(err) => {
+                // 손상된 파일을 백업하고 다음 실행에서 복구할 수 있게 한다.
+                let backup = path.with_extension("json.bak");
+                let _ = fs::copy(&path, &backup);
+                eprintln!("memory parse error: {err} (backup: {})", backup.display());
+                Self::default()
+            }
         }
     }
 
     pub fn save(&self) -> Result<(), String> {
         let path = platform::home_dir().join(".lum_memory.json");
-        let data = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(path, data).map_err(|e| e.to_string())
+        let data = serde_json::to_string(self).map_err(|e| e.to_string())?;
+        fs_atomic::atomic_write_str(&path, &data).map_err(|e| e.to_string())
     }
 }
 
@@ -54,6 +72,7 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 
 #[tauri::command]
 pub async fn add_to_memory(content: String, embedding: Vec<f32>) -> Result<(), String> {
+    let _guard = store_lock();
     let mut memory = SemanticMemory::load();
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -67,8 +86,23 @@ pub async fn add_to_memory(content: String, embedding: Vec<f32>) -> Result<(), S
         file: None,
     });
 
-    if memory.entries.len() > 1000 {
-        memory.entries.drain(0..memory.entries.len() - 1000);
+    // M9: 일반 채팅 메모리만 1000개 상한. RAG 코드 청크(`file: Some`)는
+    // 여기서 지우면 file_mtimes가 남아 재인덱싱도 안 되므로 보존한다.
+    if memory.entries.iter().filter(|e| e.file.is_none()).count() > 1000 {
+        let mut remove_budget = memory
+            .entries
+            .iter()
+            .filter(|e| e.file.is_none())
+            .count()
+            .saturating_sub(1000);
+        memory.entries.retain(|e| {
+            if remove_budget > 0 && e.file.is_none() {
+                remove_budget -= 1;
+                false
+            } else {
+                true
+            }
+        });
     }
 
     memory.save()
@@ -76,6 +110,7 @@ pub async fn add_to_memory(content: String, embedding: Vec<f32>) -> Result<(), S
 
 /// Phase 118 — recall에서 호출. timestamp(s) 일치하는 entry들 일괄 삭제.
 pub fn forget_by_ts(timestamps: &[u64]) -> Result<usize, String> {
+    let _guard = store_lock();
     let mut mem = SemanticMemory::load();
     let before = mem.entries.len();
     let target_set: std::collections::HashSet<u64> = timestamps.iter().copied().collect();
@@ -89,6 +124,7 @@ pub fn forget_by_ts(timestamps: &[u64]) -> Result<usize, String> {
 
 /// Phase 118 — 지정 ts(초) 이전 entry 일괄 삭제.
 pub fn forget_before(ts_s: u64) -> Result<usize, String> {
+    let _guard = store_lock();
     let mut mem = SemanticMemory::load();
     let before = mem.entries.len();
     mem.entries.retain(|e| e.timestamp >= ts_s);

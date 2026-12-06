@@ -1,6 +1,5 @@
 import globals from "globals";
-import tsEslintParser from "@typescript-eslint/parser";
-import tsEslintPlugin from "@typescript-eslint/eslint-plugin";
+import tseslint from "typescript-eslint";
 
 export default [
   {
@@ -9,7 +8,7 @@ export default [
   {
     files: ["**/*.{js,cjs,mjs,jsx,ts,tsx}"],
     languageOptions: {
-      parser: tsEslintParser,
+      parser: tseslint.parser,
       parserOptions: {
         ecmaVersion: "latest",
         sourceType: "module",
@@ -44,7 +43,7 @@ export default [
       "react/display-name": "off",
     },
     plugins: {
-      "@typescript-eslint": tsEslintPlugin,
+      "@typescript-eslint": tseslint.plugin,
     },
   },
 ];

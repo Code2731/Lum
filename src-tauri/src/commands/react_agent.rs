@@ -10,6 +10,7 @@ use crate::commands::test_runner::detect_test_command;
 use crate::error::{LumError, Result};
 #[cfg(not(test))]
 use crate::platform;
+use crate::sandbox::SecurityLevel;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
@@ -18,7 +19,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{command, AppHandle, Emitter, Manager};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command as TokioCommand;
 
 const REACT_EVENT: &str = "react_event";
@@ -26,6 +27,10 @@ const REACT_EVENT: &str = "react_event";
 const MAX_STEPS: usize = 25;
 // 도구 결과 문자 제한 — LLM 컨텍스트 보호
 const TOOL_OUTPUT_LIMIT: usize = 4000;
+/// ReAct 셸/테스트/ git 명령의 wall-clock 상한 — 무한 대기·OOM 방지.
+const TOOL_COMMAND_TIMEOUT_SECS: u64 = 120;
+/// 도구 명령 출력 상한(바이트). 초과분은 드레인만 하고 버퍼에 쌓지 않는다.
+const MAX_COMMAND_OUTPUT_BYTES: usize = 1024 * 1024;
 const REFLEXION_TIMEOUT_SECS: u64 = 8;
 
 // cwd 외부 또는 이 디렉터리 안에 떨어지는 경로는 모두 거부.
@@ -583,21 +588,79 @@ fn parse_mode(mode: Option<String>) -> ReactMode {
     }
 }
 
-/// LLM 출력에서 ACTION: tool({...}) 형식 파싱
+/// LLM 출력에서 ACTION: tool({...}) 형식 파싱.
+/// 괄호 균형 + 문자열 상태를 추적해 **멀티라인 pretty-printed JSON**도 처리한다.
 fn parse_action(text: &str) -> Option<ParsedAction> {
-    let line = text
-        .lines()
-        .find(|l| l.trim_start().starts_with("ACTION:"))?;
-    let rest = line.trim_start().trim_start_matches("ACTION:").trim();
+    // ACTION: 줄의 원문 오프셋을 찾아 그 이후 전체를 대상으로 파싱한다(멀티라인 보존).
+    let mut offset = 0usize;
+    let mut rest: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("ACTION:") {
+            let start = offset + (line.len() - trimmed.len()) + "ACTION:".len();
+            // `text[start..]`가 안전하도록 char boundary 확인.
+            if text.is_char_boundary(start) {
+                rest = Some(&text[start..]);
+                break;
+            }
+        }
+        offset += line.len();
+    }
+    let rest = rest?;
 
     // tool_name({...}) 형식
     let paren = rest.find('(')?;
     let tool = rest[..paren].trim().to_string();
-    let after_paren = rest[paren + 1..].trim();
-    // 마지막 ')' 제거
-    let json_end = after_paren.rfind(')')?;
-    let json_str = after_paren[..json_end].trim();
-    let args = serde_json::from_str(json_str).ok()?;
+    if tool.is_empty() {
+        return None;
+    }
+
+    // 첫 '('부터 괄호 균형을 세며 인수 JSON을 수집. 문자열 안의 괄호는 무시.
+    let mut buf = String::new();
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escape = false;
+    for ch in rest[paren..].chars() {
+        if in_string {
+            buf.push(ch);
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_string = true;
+                buf.push(ch);
+            }
+            '(' => {
+                depth += 1;
+                if depth > 1 {
+                    buf.push(ch);
+                }
+            }
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+                buf.push(ch);
+            }
+            _ => {
+                if depth >= 1 {
+                    buf.push(ch);
+                }
+            }
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    let args = serde_json::from_str(buf.trim()).ok()?;
     Some(ParsedAction { tool, args })
 }
 
@@ -614,11 +677,23 @@ fn parse_thought(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// LLM 출력에서 ANSWER 추출
+/// LLM 출력에서 ANSWER 추출.
+/// 줄 시작 앵커(`^\s*ANSWER:`)만 인정해 THOUGHT/설명문 안의 "ANSWER:" 문자열로
+/// 조기 종료되는 문제를 막는다.
 fn parse_answer(text: &str) -> Option<String> {
-    // ANSWER: 이후 모든 내용
-    let idx = text.find("ANSWER:")?;
-    Some(text[idx + 7..].trim().to_string())
+    let mut answer: Option<String> = None;
+    for line in text.lines() {
+        if answer.is_none() {
+            if let Some(rest) = line.trim_start().strip_prefix("ANSWER:") {
+                answer = Some(rest.trim().to_string());
+            }
+        } else {
+            let body = answer.as_mut().expect("answer set above");
+            body.push('\n');
+            body.push_str(line);
+        }
+    }
+    answer.map(|a| a.trim().to_string())
 }
 
 fn reflexion_needs_retry(text: &str) -> bool {
@@ -711,19 +786,28 @@ async fn run_tool(
             list_dir_tool(&path, cwd)
         }
         "get_repo_map" => {
-            let map_cwd = args["cwd"].as_str().unwrap_or(cwd).to_string();
-            match build_repo_map(&map_cwd, 2048, None, &[]) {
-                Ok(map) => truncate(&map),
+            let raw_cwd = args["cwd"].as_str().unwrap_or(cwd);
+            match validate_tool_cwd(raw_cwd, cwd) {
+                Ok(map_cwd) => match build_repo_map(&map_cwd, 2048, None, &[]) {
+                    Ok(map) => truncate(&map),
+                    Err(e) => format!("오류: {e}"),
+                },
                 Err(e) => format!("오류: {e}"),
             }
         }
         "git_diff" => {
-            let diff_cwd = args["cwd"].as_str().unwrap_or(cwd).to_string();
-            run_git_diff(&diff_cwd).await
+            let raw_cwd = args["cwd"].as_str().unwrap_or(cwd);
+            match validate_tool_cwd(raw_cwd, cwd) {
+                Ok(diff_cwd) => run_git_diff(&diff_cwd).await,
+                Err(e) => format!("오류: {e}"),
+            }
         }
         "run_tests" => {
-            let test_cwd = args["cwd"].as_str().unwrap_or(cwd).to_string();
-            run_tests_tool(&test_cwd).await
+            let raw_cwd = args["cwd"].as_str().unwrap_or(cwd);
+            match validate_tool_cwd(raw_cwd, cwd) {
+                Ok(test_cwd) => run_tests_tool(&test_cwd).await,
+                Err(e) => format!("오류: {e}"),
+            }
         }
         "query_healing" => {
             run_async_tool_with_cancel(run_query_healing_tool(args), "query_healing").await
@@ -2541,6 +2625,22 @@ fn run_analyze_failure_reasons_tool(args: &serde_json::Value) -> String {
 }
 
 async fn run_shell(cmd: &str, cwd: &str) -> String {
+    // 실행 전 안전 게이트. 이전에는 sandbox::verify_command_safety가 Tauri 커맨드로
+    // 노출만 되고 실행 경로에 연결되지 않아 방어가 사실상 0이었다.
+    // ReAct에는 도구별 사용자 확인 채널이 없으므로 Blocked/Dangerous는 자동 실행하지 않는다.
+    let report = crate::sandbox::verify_command_safety(cmd.to_string());
+    match report.level {
+        SecurityLevel::Blocked => {
+            return format!("셸 실행 거부(차단된 명령): {cmd}\n사유: {}", report.reason);
+        }
+        SecurityLevel::Dangerous => {
+            return format!(
+                "셸 실행 거부(위험 명령): {cmd}\n사유: {}\n필요하면 사용자가 터미널에서 직접 실행하세요.",
+                report.reason
+            );
+        }
+        _ => {}
+    }
     let mut command = if cfg!(windows) {
         let mut c = TokioCommand::new("cmd");
         c.args(["/C", cmd]).current_dir(cwd);
@@ -2554,6 +2654,12 @@ async fn run_shell(cmd: &str, cwd: &str) -> String {
         Ok(output) => {
             if output.cancelled {
                 return "셸 실행 취소됨".to_string();
+            }
+            if output.timed_out {
+                return truncate(&format!(
+                    "셸 실행 타임아웃 ({}초 초과)\n{}{}",
+                    TOOL_COMMAND_TIMEOUT_SECS, output.stdout, output.stderr
+                ));
             }
             let combined = format!("{}{}", output.stdout, output.stderr);
             truncate(&combined)
@@ -2571,9 +2677,34 @@ fn resolve_path(path: &str, cwd: &str) -> std::path::PathBuf {
     }
 }
 
+/// 도구 읽기 상한 — `truncate`는 읽은 뒤 자르므로 대용량 파일 하나로 OOM이 날 수 있다.
+const MAX_TOOL_READ_BYTES: u64 = 8 * 1024 * 1024;
+
 fn read_file_tool(path: &str, cwd: &str) -> String {
     let resolved = resolve_path(path, cwd);
-    match std::fs::read_to_string(&resolved) {
+    // 읽기 도구도 cwd 경계를 강제 — 이전에는 `~/.ssh/id_rsa`·`~/.lum_config.json`을
+    // 그대로 읽어 대화/OBSERVATION에 넣고 클라우드로 보낼 수 있었다.
+    let safe = match crate::path_guard::validate_existing_within(&resolved, Path::new(cwd)) {
+        Ok(p) => p,
+        Err(e) => return format!("파일 읽기 거부: {e}"),
+    };
+    if let Some(name) = safe.file_name().and_then(|n| n.to_str()) {
+        if crate::path_guard::is_sensitive_file(name) {
+            return format!(
+                "파일 읽기 거부: 민감한 파일(키/자격증명/환경변수)은 읽을 수 없습니다: {name}"
+            );
+        }
+    }
+    if let Ok(meta) = std::fs::metadata(&safe) {
+        if meta.len() > MAX_TOOL_READ_BYTES {
+            return format!(
+                "파일 읽기 거부: 파일이 너무 큽니다 ({} bytes, 상한 {} bytes)",
+                meta.len(),
+                MAX_TOOL_READ_BYTES
+            );
+        }
+    }
+    match std::fs::read_to_string(&safe) {
         Ok(content) => truncate(&content),
         Err(e) => format!("파일 읽기 실패: {e}"),
     }
@@ -2581,7 +2712,11 @@ fn read_file_tool(path: &str, cwd: &str) -> String {
 
 fn list_dir_tool(path: &str, cwd: &str) -> String {
     let resolved = resolve_path(path, cwd);
-    match std::fs::read_dir(&resolved) {
+    let safe = match crate::path_guard::validate_existing_within(&resolved, Path::new(cwd)) {
+        Ok(p) => p,
+        Err(e) => return format!("디렉토리 읽기 거부: {e}"),
+    };
+    match std::fs::read_dir(&safe) {
         Ok(entries) => {
             let mut lines: Vec<String> = entries
                 .flatten()
@@ -2602,6 +2737,18 @@ fn list_dir_tool(path: &str, cwd: &str) -> String {
     }
 }
 
+/// LLM이 `args["cwd"]`로 지정한 디렉터리가 ReAct 작업 루트 하위인지 검증.
+/// `run_tests`/`git_diff`/`get_repo_map`은 이 값으로 서브프로세스를 띄우므로
+/// 검증이 없으면 워크스페이스 밖 프로젝트의 빌드/테스트 스크립트를 실행할 수 있었다.
+fn validate_tool_cwd(requested: &str, base: &str) -> std::result::Result<String, String> {
+    let canonical =
+        crate::path_guard::validate_existing_within(Path::new(requested), Path::new(base))?;
+    if !canonical.is_dir() {
+        return Err(format!("디렉터리가 아닙니다: {requested}"));
+    }
+    Ok(canonical.to_string_lossy().into_owned())
+}
+
 async fn run_git_diff(cwd: &str) -> String {
     let mut command = TokioCommand::new("git");
     command.args(["diff"]).current_dir(cwd);
@@ -2609,6 +2756,12 @@ async fn run_git_diff(cwd: &str) -> String {
         Ok(output) => {
             if output.cancelled {
                 return "git diff 실행 취소됨".to_string();
+            }
+            if output.timed_out {
+                return truncate(&format!(
+                    "git diff 타임아웃 ({}초 초과)\n{}{}",
+                    TOOL_COMMAND_TIMEOUT_SECS, output.stdout, output.stderr
+                ));
             }
             let diff = output.stdout;
             if diff.trim().is_empty() {
@@ -2643,11 +2796,17 @@ async fn run_tests_tool(cwd: &str) -> String {
                     test_cmd.project_type, test_cmd.command
                 ));
             }
+            let timeout_note = if output.timed_out {
+                format!(" ⏱ 타임아웃 ({}초 초과)", TOOL_COMMAND_TIMEOUT_SECS)
+            } else {
+                String::new()
+            };
             truncate(&format!(
-                "[{}: {}] (exit {})\n{}{}",
+                "[{}: {}] (exit {}){}\n{}{}",
                 test_cmd.project_type,
                 test_cmd.command,
                 output.exit_code,
+                timeout_note,
                 output.stdout,
                 output.stderr
             ))
@@ -2661,6 +2820,27 @@ struct CommandOutput {
     stderr: String,
     exit_code: i32,
     cancelled: bool,
+    timed_out: bool,
+}
+
+/// 출력을 `cap` 바이트까지만 보관하고 초과분은 계속 읽어 버린다.
+/// 자식이 파이프 버퍼에 막혀 데드락되는 것을 막으면서 메모리도 보호한다.
+async fn read_capped<R: AsyncRead + Unpin>(mut stream: R, cap: usize) -> String {
+    let mut out = Vec::with_capacity(8192.min(cap));
+    let mut chunk = [0u8; 8192];
+    loop {
+        match stream.read(&mut chunk).await {
+            Ok(0) => break,
+            Ok(n) => {
+                if out.len() < cap {
+                    let remaining = cap - out.len();
+                    out.extend_from_slice(&chunk[..n.min(remaining)]);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
 }
 
 async fn run_command_with_cancel(
@@ -2674,24 +2854,28 @@ async fn run_command_with_cancel(
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let stdout_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(mut stream) = stdout {
-            let _ = stream.read_to_end(&mut buf).await;
+        match stdout {
+            Some(stream) => read_capped(stream, MAX_COMMAND_OUTPUT_BYTES).await,
+            None => String::new(),
         }
-        String::from_utf8_lossy(&buf).to_string()
     });
     let stderr_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(mut stream) = stderr {
-            let _ = stream.read_to_end(&mut buf).await;
+        match stderr {
+            Some(stream) => read_capped(stream, MAX_COMMAND_OUTPUT_BYTES).await,
+            None => String::new(),
         }
-        String::from_utf8_lossy(&buf).to_string()
     });
 
+    let started = std::time::Instant::now();
     let mut cancelled = false;
+    let mut timed_out = false;
     let status = loop {
         if cancel_flag().load(Ordering::Relaxed) && !cancelled {
             cancelled = true;
+            let _ = child.start_kill();
+        }
+        if !timed_out && started.elapsed() >= Duration::from_secs(TOOL_COMMAND_TIMEOUT_SECS) {
+            timed_out = true;
             let _ = child.start_kill();
         }
         match timeout(Duration::from_millis(80), child.wait()).await {
@@ -2710,6 +2894,7 @@ async fn run_command_with_cancel(
         stderr,
         exit_code,
         cancelled,
+        timed_out,
     })
 }
 
@@ -3544,7 +3729,9 @@ pub async fn react_agent_run(
             }
 
             // ANSWER 확인 — 완료 직전 reflexion 1회.
-            if let Some(answer) = parse_answer(&response) {
+            // ACTION과 ANSWER가 함께 있으면 ACTION 우선(설명문의 "ANSWER:" 언급으로 조기 종료 방지).
+            let action_candidate = parse_action(&response);
+            if let Some(answer) = parse_answer(&response).filter(|_| action_candidate.is_none()) {
                 if reflexion_enabled {
                     let reflect_opt = run_reflexion(
                         &app,
@@ -3899,6 +4086,31 @@ mod tests {
     fn parse_answer_없으면_none() {
         let text = "THOUGHT: 계속\nACTION: shell({\"cmd\": \"ls\"})";
         assert!(parse_answer(text).is_none());
+    }
+
+    #[test]
+    fn parse_action_멀티라인_json() {
+        let text = "THOUGHT: 작성\nACTION: write_file({\n  \"path\": \"a.rs\",\n  \"content\": \"fn a() {}\"\n})";
+        let a = parse_action(text).unwrap();
+        assert_eq!(a.tool, "write_file");
+        assert_eq!(a.args["path"].as_str(), Some("a.rs"));
+        assert_eq!(a.args["content"].as_str(), Some("fn a() {}"));
+    }
+
+    #[test]
+    fn parse_action_문자열_내_괄호_보존() {
+        let text = "ACTION: shell({\"cmd\": \"echo (hi) and )\"})";
+        let a = parse_action(text).unwrap();
+        assert_eq!(a.args["cmd"].as_str(), Some("echo (hi) and )"));
+    }
+
+    #[test]
+    fn parse_answer_라인_앵커만_인정() {
+        // THOUGHT 설명문 안의 "ANSWER:"는 답변으로 오인하지 않는다.
+        let text = "THOUGHT: ANSWER: 형식으로 출력하겠다\nACTION: shell({\"cmd\": \"ls\"})";
+        assert!(parse_answer(text).is_none());
+        let text2 = "THOUGHT: x\nANSWER: 실제 답";
+        assert_eq!(parse_answer(text2).as_deref(), Some("실제 답"));
     }
 
     #[test]
@@ -5614,6 +5826,56 @@ fn sample() {}
         }
         assert!(validate_safe_path("linked.txt", &td.cwd()).is_err());
         assert_eq!(std::fs::read_to_string(original).unwrap(), "original");
+    }
+
+    // ─── 읽기 도구 경로 스코프 / 도구 cwd 가드 (C2) ─────────────────────────
+
+    #[test]
+    fn read_file_tool_거부_cwd_외부() {
+        let td = TempDir::new("read_outside");
+        let outside = std::env::temp_dir().join(format!(
+            "lum_read_outside_{}_{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&outside, "top-secret").unwrap();
+        let out = read_file_tool(&outside.to_string_lossy(), &td.cwd());
+        assert!(out.contains("거부"), "cwd 외부 읽기는 거부되어야 함: {out}");
+        let _ = std::fs::remove_file(&outside);
+    }
+
+    #[test]
+    fn read_file_tool_거부_민감파일() {
+        let td = TempDir::new("read_sensitive");
+        std::fs::write(td.path().join("id_rsa"), "-----BEGIN KEY-----").unwrap();
+        let out = read_file_tool("id_rsa", &td.cwd());
+        assert!(
+            out.contains("민감"),
+            "민감 파일 읽기는 거부되어야 함: {out}"
+        );
+    }
+
+    #[test]
+    fn read_file_tool_허용_cwd_내부() {
+        let td = TempDir::new("read_inside");
+        std::fs::write(td.path().join("hello.txt"), "hello").unwrap();
+        let out = read_file_tool("hello.txt", &td.cwd());
+        assert_eq!(out, "hello");
+    }
+
+    #[test]
+    fn validate_tool_cwd_거부_외부() {
+        let td = TempDir::new("cwd_guard");
+        assert!(validate_tool_cwd(&td.cwd(), &td.cwd()).is_ok());
+        let outside = std::env::temp_dir();
+        let r = validate_tool_cwd(&outside.to_string_lossy(), &td.cwd());
+        assert!(
+            r.is_err(),
+            "cwd 밖 도구 작업 디렉터리는 거부되어야 함: {r:?}"
+        );
     }
 
     #[test]

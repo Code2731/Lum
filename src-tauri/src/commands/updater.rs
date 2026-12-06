@@ -1,7 +1,11 @@
+//! 업데이트 확인 — GitHub Releases API만 사용한다.
+//!
+//! 개인 사용/수동 배포 용도라 인앱 자동 설치(서명 키 필요)는 사용하지 않는다.
+//! 새 버전이 있으면 릴리스 페이지 URL을 프론트에 반환하고, 사용자가 브라우저에서
+//! 직접 내려받는다. Tauri updater 플러그인/서명 키 의존성을 제거해 배포를 단순화했다.
+
 use serde::Serialize;
 use std::time::Duration;
-use tauri::Emitter;
-use tauri_plugin_updater::UpdaterExt;
 
 const GITHUB_API: &str = "https://api.github.com/repos/Code2731/Lum/releases/latest";
 
@@ -12,12 +16,6 @@ pub struct VersionInfo {
     pub has_update: bool,
     pub release_url: String,
     pub release_name: String,
-}
-
-#[derive(Clone, Serialize)]
-pub struct UpdateProgress {
-    pub downloaded: u64,
-    pub total: u64,
 }
 
 #[tauri::command]
@@ -53,44 +51,6 @@ pub async fn check_for_update() -> Result<VersionInfo, String> {
         release_url,
         release_name,
     })
-}
-
-/// 업데이트 다운로드 + 설치 + 재시작.
-/// 진행률은 "update_progress" 이벤트로 프론트에 전달한다.
-#[tauri::command]
-pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
-    let update = app
-        .updater()
-        .map_err(|e| e.to_string())?
-        .check()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let Some(update) = update else {
-        return Err("설치 가능한 업데이트가 없습니다".into());
-    };
-
-    let app_c = app.clone();
-    let mut downloaded = 0u64;
-
-    update
-        .download_and_install(
-            move |chunk, total| {
-                downloaded += chunk as u64;
-                let _ = app_c.emit(
-                    "update_progress",
-                    UpdateProgress {
-                        downloaded,
-                        total: total.unwrap_or(0),
-                    },
-                );
-            },
-            || {},
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-
-    app.restart();
 }
 
 fn is_newer(latest: &str, current: &str) -> bool {

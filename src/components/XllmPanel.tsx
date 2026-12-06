@@ -32,6 +32,7 @@ interface AppConfig {
   ollama_base_url?: string;
   ollama_model?: string;
   recall_vector_backend?: string;
+  cloud_consent?: boolean;
 }
 
 interface RecallBackendInfo {
@@ -494,6 +495,32 @@ const XllmPanel: React.FC<Props> = ({ onClose }) => {
 
             <p className="text-xs text-white/30 leading-relaxed">
               끄면 추론 모델의 <code className="px-1 bg-white/5 rounded text-xs">&lt;think&gt;</code> 체인이 UI에 안 보이고 최종 답만 표시됩니다.
+            </p>
+          </section>
+
+          {/* Phase 144: 클라우드 전송 동의 (프라이버시) */}
+          <section className="space-y-2">
+            <label className="text-xs text-white/40 uppercase tracking-wider flex items-center gap-1.5">
+              <Sparkles size={9} /> 클라우드 전송 (프라이버시)
+              <span className="ml-auto text-xs text-white/30 font-normal normal-case">기본 꺼짐</span>
+            </label>
+            <label className="flex items-center justify-between gap-2 px-3 py-2 bg-white/3 border border-white/5 rounded-lg cursor-pointer hover:bg-white/5 transition-colors">
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-rose-300/90">☁ Gemini 클라우드 전송 허용</span>
+                <span className="text-xs text-white/30">전송 전 시크릿 자동 마스킹</span>
+              </div>
+              <Switch
+                checked={config.cloud_consent ?? false}
+                onCheckedChange={async (v) => {
+                  setConfig((c) => ({ ...c, cloud_consent: v }));
+                  try { await invoke("save_cloud_consent", { allow: v }); } catch {}
+                }}
+                className="scale-75"
+              />
+            </label>
+            <p className="text-xs text-white/30 leading-relaxed">
+              꺼져 있으면 gemini-* 모델 호출이 거부됩니다. 켜면 프롬프트가 Gemini API로 전송되며,
+              API 키·SSH 키·PEM·Bearer 토큰 패턴은 전송 직전 자동 마스킹됩니다.
             </p>
           </section>
 
@@ -1447,6 +1474,16 @@ const EmbeddedInferenceDebug: React.FC = () => {
     return () => {
       disposed = true;
       cleanup?.();
+    };
+  }, []);
+
+  // 모델 로드 중 패널을 닫아도 타이머가 언마운트된 컴포넌트에 setState하지 않게.
+  useEffect(() => {
+    return () => {
+      if (loadTimerRef.current) {
+        clearInterval(loadTimerRef.current);
+        loadTimerRef.current = null;
+      }
     };
   }, []);
 

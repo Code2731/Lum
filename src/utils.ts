@@ -59,3 +59,21 @@ export const cosineSimilarity = (a: number[], b: number[]): number => {
 
   return dotProduct / denominator;
 };
+
+/**
+ * 셸 명령에 경로를 안전하게 삽입한다. null이면 호출측이 실행을 거부해야 한다.
+ * - POSIX: single-quote + `'\''` 이스케이프 — `$(...)`, 백틱, `;` 등 모든 메타문자를 리터럴로.
+ * - Windows(cmd/PowerShell): double-quote로 감싸되 인용을 깨거나 확장되는 문자는 거부.
+ *   (`"`는 인용 파괴, `$`는 PowerShell 변수, `%`/`!`는 cmd 확장, `^`는 cmd 이스케이프)
+ */
+export const quoteShellPath = (
+  path: string,
+  isWindows: boolean = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent),
+): string | null => {
+  if (!path || /[\0\r\n]/.test(path)) return null;
+  if (isWindows) {
+    if (/["`$%!^]/.test(path)) return null;
+    return `"${path}"`;
+  }
+  return `'${path.replace(/'/g, "'\\''")}'`;
+};

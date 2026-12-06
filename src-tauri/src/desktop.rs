@@ -28,6 +28,22 @@ fn check_wayland() -> Result<(), String> {
     Ok(())
 }
 
+/// ReAct 데스크톱 도구 토글이 꺼져 있으면 원시 `simulate_*` 커맨드도 거부한다.
+/// ReAct 경로만 설정을 확인하고 Tauri 커맨드는 항상 열려 있던 권한 상승 구멍을 막는다.
+fn ensure_desktop_tools_enabled() -> Result<(), String> {
+    let enabled = crate::commands::config::load_config()
+        .map(|c| c.react_desktop_tools_enabled.unwrap_or(false))
+        .unwrap_or(false);
+    if enabled {
+        Ok(())
+    } else {
+        Err(
+            "데스크톱 제어가 비활성화되어 있습니다. ReAct 데스크톱 도구를 먼저 활성화하세요."
+                .to_string(),
+        )
+    }
+}
+
 #[tauri::command]
 pub async fn capture_screen() -> Result<String, String> {
     #[cfg(target_os = "linux")]
@@ -48,6 +64,7 @@ pub async fn capture_screen() -> Result<String, String> {
 
 #[tauri::command]
 pub fn simulate_mouse(action: MouseAction) -> Result<(), String> {
+    ensure_desktop_tools_enabled()?;
     #[cfg(target_os = "linux")]
     check_wayland()?;
     let mut enigo = Enigo::new(&Settings::default()).map_err(|e| e.to_string())?;
@@ -64,6 +81,7 @@ pub fn simulate_mouse(action: MouseAction) -> Result<(), String> {
 
 #[tauri::command]
 pub fn simulate_keyboard(action: KeyboardAction) -> Result<(), String> {
+    ensure_desktop_tools_enabled()?;
     #[cfg(target_os = "linux")]
     check_wayland()?;
     let mut enigo = Enigo::new(&Settings::default()).map_err(|e| e.to_string())?;
@@ -78,6 +96,7 @@ pub fn simulate_keyboard(action: KeyboardAction) -> Result<(), String> {
 
 #[tauri::command]
 pub fn simulate_click(x: i32, y: i32, button: String) -> Result<(), String> {
+    ensure_desktop_tools_enabled()?;
     #[cfg(target_os = "linux")]
     check_wayland()?;
     let mut enigo = Enigo::new(&Settings::default()).map_err(|e| e.to_string())?;
@@ -93,6 +112,7 @@ pub fn simulate_click(x: i32, y: i32, button: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn simulate_scroll(x: i32, y: i32, amount: i32) -> Result<(), String> {
+    ensure_desktop_tools_enabled()?;
     #[cfg(target_os = "linux")]
     check_wayland()?;
     let mut enigo = Enigo::new(&Settings::default()).map_err(|e| e.to_string())?;
@@ -107,6 +127,7 @@ pub fn simulate_scroll(x: i32, y: i32, amount: i32) -> Result<(), String> {
 
 #[tauri::command]
 pub fn simulate_key_combo(modifier: String, key: String) -> Result<(), String> {
+    ensure_desktop_tools_enabled()?;
     #[cfg(target_os = "linux")]
     check_wayland()?;
     let mut enigo = Enigo::new(&Settings::default()).map_err(|e| e.to_string())?;
