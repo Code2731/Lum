@@ -5,8 +5,8 @@
 // 누적 데이터는 메모리 전용 — 세션 단위. 재시작 시 초기화 (의도된 동작:
 // 사용자가 "이번 세션은 클린한가?"를 빠르게 답하기 위함).
 
-import { useCallback, useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { useCallback, useState } from "react";
+import { useTauriEvent } from "./useTauriEvent";
 
 export type Backend = "embedded" | "ollama" | "xllm" | "gemini";
 
@@ -79,30 +79,24 @@ export function getPrivacyLedgerMeta(state: LedgerState): PrivacyLedgerMeta {
 export function usePrivacyLedger() {
   const [state, setState] = useState<LedgerState>(initialState);
 
-  useEffect(() => {
-    const unlisten = listen<AiRouteEvent>("ai_route_event", (e) => {
-      const ev = e.payload;
-      setState((prev) => {
-        const next: LedgerState = {
-          total: prev.total + 1,
-          onlineCalls: prev.onlineCalls + (ev.online ? 1 : 0),
-          perBackend: { ...prev.perBackend },
-          last: ev,
-        };
-        const cur = prev.perBackend[ev.backend] ?? EMPTY_STATS;
-        next.perBackend[ev.backend] = {
-          count: cur.count + 1,
-          totalPromptChars: cur.totalPromptChars + ev.prompt_chars,
-          totalLatencyMs: cur.totalLatencyMs + ev.latency_ms,
-          lastTs: ev.ts_ms,
-        };
-        return next;
-      });
+  useTauriEvent<AiRouteEvent>("ai_route_event", (ev) => {
+    setState((prev) => {
+      const next: LedgerState = {
+        total: prev.total + 1,
+        onlineCalls: prev.onlineCalls + (ev.online ? 1 : 0),
+        perBackend: { ...prev.perBackend },
+        last: ev,
+      };
+      const cur = prev.perBackend[ev.backend] ?? EMPTY_STATS;
+      next.perBackend[ev.backend] = {
+        count: cur.count + 1,
+        totalPromptChars: cur.totalPromptChars + ev.prompt_chars,
+        totalLatencyMs: cur.totalLatencyMs + ev.latency_ms,
+        lastTs: ev.ts_ms,
+      };
+      return next;
     });
-    return () => {
-      unlisten.then((f) => f());
-    };
-  }, []);
+  });
 
   const reset = useCallback(() => setState(initialState()), []);
 

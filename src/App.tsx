@@ -2,8 +2,7 @@ import React, { useState, useRef, useCallback, useEffect, useMemo, lazy, Suspens
 import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from "react-resizable-panels";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { normalizeBlockId, shortPath, quoteShellPath } from "./utils";
-import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-import { isCancelError, formatAIErrorMessage } from "./utils/errorMessage";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";import { isCancelError, formatAIErrorMessage } from "./utils/errorMessage";
 import { useTerminalBlocks } from "./hooks/useTerminalBlocks";
 import { useAIProcessing } from "./hooks/useAIProcessing";
 import { useHardwareSpecs } from "./hooks/useHardwareSpecs";
@@ -12,6 +11,7 @@ import { useTabManager, splitId } from "./hooks/useTabManager";
 import { useAutoHealing } from "./hooks/useAutoHealing";
 import { usePanelVisibility } from "./hooks/usePanelVisibility";
 import { useUpdateCheck } from "./hooks/useUpdateCheck";
+import { useTauriEvent } from "./hooks/useTauriEvent";
 import { useTerminalTheme } from "./hooks/useTerminalTheme";
 import { useQuickActions } from "./hooks/useQuickActions";
 import { useCommandNotifier } from "./hooks/useCommandNotifier";
@@ -19,7 +19,6 @@ import { useWorkspace } from "./hooks/useWorkspace";
 import { useInspectorPanelController } from "./hooks/useInspectorPanelController";
 import { inferTabIcon } from "./utils/tabIcon";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { AnimatePresence, motion } from "framer-motion";
 import { X, ArrowUpCircle } from "lucide-react";
 import { useReactAgent } from "./hooks/useReactAgent";
@@ -213,14 +212,11 @@ const App: React.FC = () => {
   }, [refreshLoadedModel, refreshHeavyConfig, restoreLastEmbeddedModel]);
 
   // 임베디드 모델 로드/언로드 이벤트(Phase 89) + 설정 저장 시 즉시 갱신.
-  useEffect(() => {
-    const a = listen<unknown>("embed_load_progress", () => refreshLoadedModel());
-    const b = listen<unknown>("xllm_settings_saved", () => { refreshLoadedModel(); refreshHeavyConfig(); });
-    return () => {
-      a.then((f: () => void) => f());
-      b.then((f: () => void) => f());
-    };
-  }, [refreshLoadedModel, refreshHeavyConfig]);
+  useTauriEvent<unknown>("embed_load_progress", () => refreshLoadedModel());
+  useTauriEvent<unknown>("xllm_settings_saved", () => {
+    refreshLoadedModel();
+    refreshHeavyConfig();
+  });
 
   // Phase 72 — 추론 토큰 표시 전역 토글 (툴바 + XllmPanel 공통 상태)
   const [showReasoning, setShowReasoning] = useState(true);
@@ -638,15 +634,12 @@ const App: React.FC = () => {
 
   // Phase 115 — Quake Mode: 글로벌 단축키로 깨어났을 때 AI 바를 즉시 열고 포커스.
   // 백엔드(lib.rs setup)가 윈도우 show + focus 처리, 프론트는 입력 UX 담당.
-  useEffect(() => {
-    const unlisten = listen<unknown>("quake_invoked", () => {
-      seedAiBar("");
-      setShowAiBar(true);
-      // 윈도우 포커스 직후 input ref가 mount될 시간 필요
-      setTimeout(() => aiInputRef.current?.focus(), 80);
-    });
-    return () => { unlisten.then((f) => f()); };
-  }, [seedAiBar]);
+  useTauriEvent<unknown>("quake_invoked", () => {
+    seedAiBar("");
+    setShowAiBar(true);
+    // 윈도우 포커스 직후 input ref가 mount될 시간 필요
+    setTimeout(() => aiInputRef.current?.focus(), 80);
+  });
 
 
   const recentCmds = useMemo(

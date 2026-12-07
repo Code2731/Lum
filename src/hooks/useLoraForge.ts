@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { useTauriEvent } from "./useTauriEvent";
 
 export type ForgeStatus = "running" | "completed" | "failed" | "cancelled";
 
@@ -162,49 +162,30 @@ export function useLoraForge() {
     Promise.all([reload(), refreshRuntimes(), refreshAutoStatus()]);
   }, [reload, refreshRuntimes, refreshAutoStatus]);
 
-  // 이벤트 구독.
-  useEffect(() => {
-    let disposed = false;
-    const unsubs: Array<() => void> = [];
-    function subscribe<T>(event: string, handler: (e: { payload: T }) => void) {
-      listen<T>(event, handler)
-        .then((u) => {
-          if (disposed) u();
-          else unsubs.push(u);
-        })
-        .catch(() => {});
-    }
-
-    subscribe<ProgressEvent>("lora_forge_progress", (e) => {
-      const { run_id, line } = e.payload;
-      setLiveLogs((prev) => {
-        const arr = prev[run_id] ?? [];
-        const next = arr.length >= LIVE_LOG_CAP ? arr.slice(arr.length - LIVE_LOG_CAP + 1) : arr.slice();
-        next.push(line);
-        return { ...prev, [run_id]: next };
-      });
+  // 이벤트 구독 — 공용 훅이 언마운트/늦은 resolve 정리를 보장한다.
+  useTauriEvent<ProgressEvent>("lora_forge_progress", ({ run_id, line }) => {
+    setLiveLogs((prev) => {
+      const arr = prev[run_id] ?? [];
+      const next = arr.length >= LIVE_LOG_CAP ? arr.slice(arr.length - LIVE_LOG_CAP + 1) : arr.slice();
+      next.push(line);
+      return { ...prev, [run_id]: next };
     });
+  });
 
-    subscribe<StatusEvent>("lora_forge_status", () => {
-      // 상태 전이 — 영속 store에서 다시 로드.
-      reload();
-      refreshAutoStatus();
+  useTauriEvent<StatusEvent>("lora_forge_status", () => {
+    // 상태 전이 — 영속 store에서 다시 로드.
+    reload();
+    refreshAutoStatus();
+  });
+
+  useTauriEvent<AutoEvent>("lora_forge_auto_event", (payload) => {
+    setAutoEvents((prev) => {
+      const next = prev.length >= AUTO_EVENT_CAP ? prev.slice(prev.length - AUTO_EVENT_CAP + 1) : prev.slice();
+      next.push(payload);
+      return next;
     });
-
-    subscribe<AutoEvent>("lora_forge_auto_event", (e) => {
-      setAutoEvents((prev) => {
-        const next = prev.length >= AUTO_EVENT_CAP ? prev.slice(prev.length - AUTO_EVENT_CAP + 1) : prev.slice();
-        next.push(e.payload);
-        return next;
-      });
-      refreshAutoStatus();
-    });
-
-    return () => {
-      disposed = true;
-      unsubs.forEach((u) => u());
-    };
-  }, [reload, refreshAutoStatus]);
+    refreshAutoStatus();
+  });
 
   const start = useCallback(
     async (opts: ForgeStartOpts): Promise<ForgeRun> => {

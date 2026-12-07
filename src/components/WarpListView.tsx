@@ -2319,7 +2319,7 @@ const WarpListView: React.FC<Props> = ({
           <div
             key={b.id}
             ref={(el) => { blockRowRefs.current[b.id] = el; }}
-            aria-selected={isSelected}
+            aria-current={isSelected ? "true" : undefined}
             // M24 완화: 화면 밖 블록의 레이아웃/페인트를 브라우저가 건너뛰게 한다.
             // Virtuoso 전면 도입은 blockRowRefs/scrollIntoView 결합 때문에 후속 과제로 남긴다.
             style={{ contentVisibility: "auto", containIntrinsicSize: "120px" } as React.CSSProperties}
