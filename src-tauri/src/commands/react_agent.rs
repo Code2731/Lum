@@ -3145,6 +3145,147 @@ fn backup_dir_is_writable(dir: &Path) -> bool {
     }
 }
 
+/// run 디렉터리에 남기는 manifest — 이전 run을 앱 재시작/새 run 이후에도 복원할 수 있게.
+#[derive(Serialize, serde::Deserialize, Debug, Default)]
+struct BackupManifest {
+    cwd: String,
+    /// rel_path → "original" | "created"
+    entries: BTreeMap<String, String>,
+}
+
+fn manifest_path(run_dir: &Path) -> PathBuf {
+    run_dir.join("manifest.json")
+}
+
+fn write_backup_manifest(backup: &ReactBackup) -> std::result::Result<(), String> {
+    let mut entries = BTreeMap::new();
+    for (abs, kind) in &backup.entries {
+        let rel = abs
+            .strip_prefix(&backup.cwd)
+            .map_err(|_| format!("백업 manifest 경로 오류: {}", abs.display()))?;
+        let kind = match kind {
+            BackupEntry::Original => "original",
+            BackupEntry::Created => "created",
+        };
+        entries.insert(rel.to_string_lossy().replace('\\', "/"), kind.to_string());
+    }
+    let manifest = BackupManifest {
+        cwd: backup.cwd.to_string_lossy().to_string(),
+        entries,
+    };
+    let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    crate::fs_atomic::atomic_write_str(&manifest_path(&backup.backup_dir), &json)
+        .map_err(|e| format!("백업 manifest 쓰기 실패: {e}"))
+}
+
+fn load_backup_manifest(run_dir: &Path) -> Option<BackupManifest> {
+    let data = std::fs::read_to_string(manifest_path(run_dir)).ok()?;
+    serde_json::from_str(&data).ok()
+}
+
+/// 활성 run이 없을 때 복원 후보로 삼을 백업 루트. 테스트에서는 temp만 사용.
+fn recovery_roots() -> Vec<PathBuf> {
+    #[cfg(test)]
+    {
+        vec![std::env::temp_dir().join(".lum_react_backup")]
+    }
+    #[cfg(not(test))]
+    {
+        vec![
+            platform::home_dir().join(".lum_react_backup"),
+            std::env::temp_dir().join(".lum_react_backup"),
+        ]
+    }
+}
+
+/// 주어진 루트들에서 manifest가 있는 가장 최근 run을 찾는다.
+fn latest_recoverable_run_in(roots: &[PathBuf]) -> Option<(PathBuf, BackupManifest)> {
+    let mut best: Option<(PathBuf, BackupManifest, (u64, u64))> = None;
+    for root in roots {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            if !entry.file_name().to_string_lossy().starts_with("run-") {
+                continue;
+            }
+            let run_dir = entry.path();
+            let Some(manifest) = load_backup_manifest(&run_dir) else {
+                continue;
+            };
+            if manifest.entries.is_empty() {
+                continue;
+            }
+            let key = run_sort_key(&run_dir);
+            if best.as_ref().map_or(true, |(_, _, k)| key > *k) {
+                best = Some((run_dir, manifest, key));
+            }
+        }
+    }
+    best.map(|(dir, manifest, _)| (dir, manifest))
+}
+
+/// manifest만으로 이전 run의 변경을 복원한다. 성공/실패 항목을 UndoReport로 반환.
+fn restore_from_manifest(run_dir: &Path, manifest: &BackupManifest) -> UndoReport {
+    let mut report = UndoReport::default();
+    let cwd = PathBuf::from(&manifest.cwd);
+    if manifest.cwd.trim().is_empty() || !cwd.is_absolute() || cwd.parent().is_none() {
+        report.errors.push(format!(
+            "백업 manifest의 cwd가 유효하지 않습니다: {}",
+            manifest.cwd
+        ));
+        return report;
+    }
+
+    for (rel, kind) in &manifest.entries {
+        let abs = cwd.join(rel);
+        if !abs.starts_with(&cwd) {
+            report
+                .errors
+                .push(format!("{}: cwd 경계 외 — 복원 skip", abs.display()));
+            continue;
+        }
+        if let Some(parent) = abs.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                report.errors.push(format!(
+                    "{}: 복원 디렉터리 생성 실패 — {e}",
+                    parent.display()
+                ));
+                continue;
+            }
+        }
+        if let Err(e) = validate_restore_path(&abs, &cwd) {
+            report.errors.push(e);
+            continue;
+        }
+        match kind.as_str() {
+            "created" => match std::fs::remove_file(&abs) {
+                Ok(()) => report.removed.push(abs.display().to_string()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => report
+                    .errors
+                    .push(format!("{}: 삭제 실패 — {e}", abs.display())),
+            },
+            "original" => {
+                let src = run_dir.join(rel);
+                match std::fs::copy(&src, &abs) {
+                    Ok(_) => report.restored.push(abs.display().to_string()),
+                    Err(e) => report
+                        .errors
+                        .push(format!("{}: 복원 실패 — {e}", abs.display())),
+                }
+            }
+            other => report
+                .errors
+                .push(format!("{}: 알 수 없는 백업 종류 {other}", abs.display())),
+        }
+    }
+    report
+}
+
 /// 새 ReAct run 시작 시 호출 — 기존 백업 dir 삭제 후 재생성, cwd 정규화 보관.
 /// cwd canonicalize 실패 시 백업 미활성으로 fallback (도구는 그대로 작동, undo만 불가).
 fn init_react_backup(cwd: &str) {
@@ -3160,12 +3301,15 @@ fn init_react_backup(cwd: &str) {
         *backup_guard() = None;
         return;
     };
-    *backup_guard() = Some(ReactBackup {
+    let backup = ReactBackup {
         cwd_input: cwd.to_string(),
         cwd: cwd_path,
         backup_dir,
         entries: HashMap::new(),
-    });
+    };
+    // 빈 manifest라도 남겨 이 run이 "복원 후보"로 인식되게 한다.
+    let _ = write_backup_manifest(&backup);
+    *backup_guard() = Some(backup);
 }
 
 fn prepare_react_backup(mode: ReactMode, cwd: &str) {
@@ -3204,6 +3348,8 @@ fn track_pre_write(abs_path: &Path) -> std::result::Result<(), String> {
             .entries
             .insert(abs_path.to_path_buf(), BackupEntry::Created);
     }
+    // 새 run 시작 후에도 이전 run을 복원할 수 있도록 manifest를 갱신.
+    write_backup_manifest(backup)?;
     Ok(())
 }
 
@@ -4125,11 +4271,22 @@ fn cancellation_matches(request: Option<&str>, active: Option<&str>) -> bool {
 }
 
 /// 마지막 ReAct run의 모든 쓰기 변경을 일괄 되돌림.
-/// 활성 백업이 없으면 Err. 부분 실패한 항목은 다음 호출에서 다시 복원한다.
+/// 활성 백업이 있으면 그것을, 없으면 manifest가 있는 가장 최근 run을 복원한다.
 #[command]
 pub fn react_agent_undo() -> std::result::Result<UndoReport, String> {
     let _run_guard = ReactRunGuard::acquire().map_err(|e| e.to_string())?;
-    restore_react_backup()
+    if backup_guard().is_some() {
+        return restore_react_backup();
+    }
+    let roots = recovery_roots();
+    let Some((run_dir, manifest)) = latest_recoverable_run_in(&roots) else {
+        return Err("되돌릴 변경이 없습니다 (활성/이전 ReAct 백업 없음)".into());
+    };
+    let report = restore_from_manifest(&run_dir, &manifest);
+    if report.errors.is_empty() {
+        let _ = std::fs::remove_dir_all(&run_dir);
+    }
+    Ok(report)
 }
 
 // ─── 테스트 ───────────────────────────────────────────────────────────────────
@@ -6912,6 +7069,82 @@ ANSWER: 2 + 2는 4입니다."#,
             .collect();
         names.sort();
         assert_eq!(names, vec!["run-200-1", "run-300-0", "run-400-0"]);
+    }
+
+    #[test]
+    fn backup_manifest_라운드트립() {
+        let td = TempDir::new("manifest_rt");
+        let run_dir = td.path().join("run-100-0");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let file = td.path().join("a.txt");
+        std::fs::write(&file, "x").unwrap();
+        let backup = ReactBackup {
+            cwd_input: td.cwd(),
+            cwd: td.path().to_path_buf(),
+            backup_dir: run_dir.clone(),
+            entries: HashMap::from([(file, BackupEntry::Original)]),
+        };
+        write_backup_manifest(&backup).unwrap();
+        let manifest = load_backup_manifest(&run_dir).unwrap();
+        assert_eq!(manifest.cwd, td.path().to_string_lossy());
+        assert_eq!(
+            manifest.entries.get("a.txt").map(|s| s.as_str()),
+            Some("original")
+        );
+    }
+
+    #[test]
+    fn 이전_run_manifest로_복원() {
+        let td = TempDir::new("manifest_restore");
+        let proj = td.path().join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let run_dir = td.path().join("run-100-0");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        std::fs::write(run_dir.join("a.txt"), "original").unwrap();
+        std::fs::write(proj.join("a.txt"), "modified").unwrap();
+        std::fs::write(proj.join("new.txt"), "created").unwrap();
+        let manifest = BackupManifest {
+            cwd: proj.to_string_lossy().to_string(),
+            entries: BTreeMap::from([
+                ("a.txt".to_string(), "original".to_string()),
+                ("new.txt".to_string(), "created".to_string()),
+            ]),
+        };
+        std::fs::write(
+            manifest_path(&run_dir),
+            serde_json::to_string(&manifest).unwrap(),
+        )
+        .unwrap();
+        let report = restore_from_manifest(&run_dir, &manifest);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(
+            std::fs::read_to_string(proj.join("a.txt")).unwrap(),
+            "original"
+        );
+        assert!(!proj.join("new.txt").exists());
+        assert_eq!(report.restored.len(), 1);
+        assert_eq!(report.removed.len(), 1);
+    }
+
+    #[test]
+    fn latest_recoverable_run은_최신_manifest를_고른다() {
+        let td = TempDir::new("manifest_latest");
+        let root = td.path().join(".lum_react_backup");
+        for (ms, seq) in [(100u64, 0u64), (200, 0), (150, 0)] {
+            let dir = root.join(format!("run-{ms}-{seq}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let manifest = BackupManifest {
+                cwd: td.cwd(),
+                entries: BTreeMap::from([("a.txt".to_string(), "original".to_string())]),
+            };
+            std::fs::write(
+                manifest_path(&dir),
+                serde_json::to_string(&manifest).unwrap(),
+            )
+            .unwrap();
+        }
+        let (dir, _) = latest_recoverable_run_in(&[root]).unwrap();
+        assert_eq!(dir.file_name().unwrap().to_string_lossy(), "run-200-0");
     }
 
     #[test]

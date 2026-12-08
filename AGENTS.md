@@ -10,6 +10,33 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **목표**: 비용 제로, 개인정보 보호. Ollama/TabbyAPI 불필요.
 - **모델 저장**: `~/.lum_mistral_models/<safe_name>/` (GGUF 또는 BF16)
 
+## Recent Phases (143–146)
+
+> AGENTS.md 본문의 상세 설명은 Phase 120 기준입니다. 이후 변경은 아래 요약을 우선하세요.
+
+- **Phase 143**: GPUI 워크스페이스 실험 확장 (experiments/gpui-workspace).
+- **Phase 144 — 보안 경계·프라이버시·저장 무결성**:
+  - `src-tauri/src/path_guard.rs` — 공용 경로 가드(cwd 경계, 금지 prefix, 민감 파일, HF 경로 탈출).
+  - `src-tauri/src/fs_atomic.rs` — temp+fsync+rename 원자 쓰기(Unix 0600) → config/memory/history/lora/rag/session/workspace/scripts.
+  - ReAct 읽기/`cwd`, MCP 서버, SSH 인자, `delete_model`, `edit_apply`, HF 다운로드 검증.
+  - `cloud_consent` opt-in + Gemini 전송 전 시크릿 마스킹. XllmPanel 토글.
+  - Tauri CSP(`csp`/`devCsp`), 데스크톱 커맨드 설정 연동.
+  - **인앱 updater 제거**: 서명 키 없이 GitHub 릴리스 페이지 안내로 전환(`check_for_update`만 유지).
+- **Phase 145 — SSRF·시크릿·MCP 권한·백업·스트림 취소**:
+  - `validate_ai_base_url` — http/https만, 클라우드 메타데이터 주소 차단. xLLM/Ollama/skills URL 적용.
+  - Healing dataset 저장/export/외부 분석 전 시크릿 마스킹.
+  - MCP `mcp:server/tool` 화이트리스트, squad 브랜치 `--`/검증, LoRA YAML quoting, RAG 임베딩 8개 배치.
+  - ReAct run별 백업 디렉터리 + 최근 5개 보관.
+  - AI 스트림 취소를 요청별 플래그로 분리(`AiStreamCancel`).
+  - recall 메모리 엔트리에 고유 ID 도입.
+- **Phase 146 — Tauri 이벤트 공용 훅**:
+  - `src/hooks/useTauriEvent.ts` — 늦은 listen resolve/언마운트/이벤트명 변경 시 리스너 누수 방지.
+  - App/useLoraForge/usePrivacyLedger 마이그레이션, `aria-current` 접근성 수정.
+- **Phase 147 — ReAct 이전 run 복원**:
+  - run 디렉터리에 `manifest.json`을 남겨 새 run/앱 재시작 후에도 `react_agent_undo`가 가장 최근 run을 복원.
+  - AGENTS.md를 Phase 146까지 현행화.
+- **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,183, `tsc`/`lint`/`fmt` 통과.
+
 ## Build & Dev Commands
 
 ```bash
