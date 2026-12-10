@@ -213,12 +213,10 @@ pub fn apply_to_content(content: &str, search: &str, replace: &str) -> Result<(S
     for i in 0..=content_lines.len().saturating_sub(search_lines.len()) {
         let matches = (0..search_lines.len())
             .all(|k| content_lines.get(i + k).map(|l| l.trim()) == Some(search_trimmed[k]));
-        if matches {
-            if matched.replace(i).is_some() {
-                return Err(LumError::AiEngine(
-                    "SEARCH가 여러 위치에 일치합니다. 컨텍스트를 추가하세요".into(),
-                ));
-            }
+        if matches && matched.replace(i).is_some() {
+            return Err(LumError::AiEngine(
+                "SEARCH가 여러 위치에 일치합니다. 컨텍스트를 추가하세요".into(),
+            ));
         }
     }
     if let Some(i) = matched {

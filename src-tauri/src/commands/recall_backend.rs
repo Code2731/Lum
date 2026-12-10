@@ -29,9 +29,7 @@ fn normalize_backend_name(raw: &str) -> String {
 /// 사용자 입력 백엔드 키를 지원 키로 정규화.
 /// None/빈 문자열은 None, 미지원 값은 안전 기본값(local-cosine)으로 교정.
 pub fn normalize_requested_backend_key(raw: Option<&str>) -> Option<String> {
-    let Some(raw_name) = raw else {
-        return None;
-    };
+    let raw_name = raw?;
     let name = normalize_backend_name(raw_name);
     if name.is_empty() {
         return None;

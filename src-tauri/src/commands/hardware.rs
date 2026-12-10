@@ -164,19 +164,22 @@ pub fn get_gpu_vram_gb() -> Option<f32> {
 /// TabbyAPI config 생성용 — macOS는 시스템 RAM 반환 (통합 메모리),
 /// Windows/Linux는 NVIDIA VRAM.
 pub fn get_vram_gb() -> Option<f32> {
-    get_gpu_vram_gb().or_else(|| {
-        // macOS fallback: sysinfo 총 RAM의 70% (통합 메모리에서 OS·앱 여유분)
-        #[cfg(target_os = "macos")]
-        {
-            use sysinfo::System;
-            let mut sys = System::new();
-            sys.refresh_memory();
-            let total_gb = sys.total_memory() as f32 / 1024.0 / 1024.0 / 1024.0;
-            Some((total_gb * 0.7 * 10.0).round() / 10.0)
-        }
-        #[cfg(not(target_os = "macos"))]
+    if let Some(vram) = get_gpu_vram_gb() {
+        return Some(vram);
+    }
+    // macOS fallback: sysinfo 총 RAM의 70% (통합 메모리에서 OS·앱 여유분)
+    #[cfg(target_os = "macos")]
+    {
+        use sysinfo::System;
+        let mut sys = System::new();
+        sys.refresh_memory();
+        let total_gb = sys.total_memory() as f32 / 1024.0 / 1024.0 / 1024.0;
+        Some((total_gb * 0.7 * 10.0).round() / 10.0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
         None
-    })
+    }
 }
 
 /// RAM/VRAM + GPU 기반 xLLM EXL2 모델 추천

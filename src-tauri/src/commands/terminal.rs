@@ -185,7 +185,7 @@ pub async fn spawn_pty(
         CommandBuilder::new(&shell)
     };
     #[cfg(windows)]
-    let mut cmd = CommandBuilder::new(&shell);
+    let mut cmd = CommandBuilder::new(shell);
 
     cmd.cwd(&work_dir);
     // Unix: TERM + 셸별 훅 환경변수 설정
@@ -297,9 +297,9 @@ pub async fn spawn_pty(
 
     if has_explicit_cwd {
         let cwd_for_index = work_dir.clone();
-        let _ = tauri::async_runtime::spawn(async move {
+        drop(tauri::async_runtime::spawn(async move {
             scip::maybe_auto_rebuild_scip_index(cwd_for_index).await;
-        });
+        }));
     }
 
     Ok(())
@@ -381,6 +381,7 @@ fn validate_ssh_arg(label: &str, value: &str) -> Result<()> {
 }
 
 /// SSH 원격 세션 — 시스템 ssh 바이너리를 PTY로 실행 (write_to_pty/resize_pty/close_pty 공유)
+#[allow(clippy::too_many_arguments)]
 #[command]
 pub async fn spawn_ssh_pty(
     app: AppHandle,

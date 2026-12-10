@@ -27,6 +27,7 @@ const QUAKE_MODS: Modifiers = Modifiers::META.union(Modifiers::SHIFT);
 #[cfg(not(target_os = "macos"))]
 const QUAKE_MODS: Modifiers = Modifiers::CONTROL.union(Modifiers::SHIFT);
 
+#[allow(clippy::unit_arg, clippy::unused_unit)]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let terminal_state = TerminalState {

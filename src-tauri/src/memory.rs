@@ -146,8 +146,10 @@ pub fn forget_by_ids(ids: &[String]) -> Result<usize, String> {
     let mut mem = SemanticMemory::load();
     let before = mem.entries.len();
     let target: std::collections::HashSet<&str> = ids.iter().map(|s| s.as_str()).collect();
-    mem.entries
-        .retain(|e| e.id.as_deref().map_or(true, |id| !target.contains(id)));
+    mem.entries.retain(|e| match e.id.as_deref() {
+        Some(id) => !target.contains(id),
+        None => true,
+    });
     let removed = before - mem.entries.len();
     if removed > 0 {
         mem.save()?;

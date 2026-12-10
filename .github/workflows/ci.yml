@@ -54,9 +54,8 @@ jobs:
           workspaces: src-tauri
 
       - name: Backend Check & Clippy
-        # clippy 경고는 안내용으로만 실행. 에러만 CI 실패 유발.
-        # 과거 `-A warnings`는 모든 clippy 경고를 숨겨 정적 검증을 무력화했다 — 제거.
-        run: cd src-tauri && cargo check --no-default-features && cargo clippy --no-default-features
+        # clippy 경고를 에러로 승격 — 정적 검증을 실제 품질 게이트로 사용.
+        run: cd src-tauri && cargo check --no-default-features && cargo clippy --no-default-features -- -D warnings
 
       - name: Run Backend Tests
         run: cd src-tauri && cargo test

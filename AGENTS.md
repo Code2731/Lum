@@ -35,6 +35,15 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 147 — ReAct 이전 run 복원**:
   - run 디렉터리에 `manifest.json`을 남겨 새 run/앱 재시작 후에도 `react_agent_undo`가 가장 최근 run을 복원.
   - AGENTS.md를 Phase 146까지 현행화.
+- **Phase 148 — SCIP 타임아웃·RAG 컨텍스트 가드**:
+  - SCIP `precise_*`/`scip_status`를 `spawn_blocking` + 30초 타임아웃으로 실행 — 멈춘 서브프로세스가 UI/async 워커를 점유하지 않게.
+  - `rag_context_for_file`: 민감 파일(.env/키) 제외 + 2MB 읽기 상한.
+- **Phase 149 — clippy 경고 0건·CI 품질 게이트**:
+  - `cargo clippy --no-default-features -- -D warnings` 통과(경고 46 → 0).
+  - CI에서 clippy 경고를 에러로 승격.
+- **Phase 150 — 의존성 감사**:
+  - 코드에서 사용되지 않는 `ansi-to-react` 제거 — `linkify-it` 고위험(쿼드라틱 DoS) 전이 의존성 해소.
+  - `npm audit --omit=dev --audit-level=high` 0 vulnerabilities.
 - **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,183, `tsc`/`lint`/`fmt` 통과.
 
 ## Build & Dev Commands

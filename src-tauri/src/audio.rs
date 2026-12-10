@@ -1028,13 +1028,11 @@ fn voice_hook_template(kind: &str) -> &'static str {
 
 /// 전사 파일을 읽고, 유효한 텍스트면 반환 후 파일 삭제.
 /// 빈 텍스트면 None(파일 유지 — 외부 STT의 지연 쓰기 허용).
+#[allow(clippy::collapsible_else_if)]
 fn read_transcript_file(path: &Path, min_modified_ms: u64) -> Option<String> {
-    let Some(text) = std::fs::read_to_string(path)
+    let text = std::fs::read_to_string(path)
         .ok()
-        .map(|raw| raw.trim().to_string())
-    else {
-        return None;
-    };
+        .map(|raw| raw.trim().to_string())?;
 
     let is_fresh = if min_modified_ms == 0 {
         true
@@ -1074,13 +1072,11 @@ fn read_transcript_file(path: &Path, min_modified_ms: u64) -> Option<String> {
 
 /// 전사 파일을 읽되 삭제하지 않는다.
 /// 외부 STT가 중간 결과를 같은 파일에 갱신하는 경우 live preview에 사용한다.
+#[allow(clippy::collapsible_else_if)]
 fn read_partial_transcript_file(path: &Path, min_modified_ms: u64) -> Option<String> {
-    let Some(text) = std::fs::read_to_string(path)
+    let text = std::fs::read_to_string(path)
         .ok()
-        .map(|raw| raw.trim().to_string())
-    else {
-        return None;
-    };
+        .map(|raw| raw.trim().to_string())?;
 
     let is_fresh = if min_modified_ms == 0 {
         true
@@ -1433,6 +1429,7 @@ pub fn clear_voice_transcript_file() -> Result<VoiceTranscriptClearResult, Strin
 /// 1) `LUM_VOICE_STOP_CMD` stdout (외부 STT 파이프라인)
 /// 2) `~/.lum_whisper/stop.(sh|cmd)` stdout
 /// 3) `~/.lum_whisper/last_transcript.txt` 파일
+///
 /// 없으면 명확한 에러 반환.
 async fn stop_voice_recording_inner() -> Result<String, String> {
     let started_ms = mark_recording_stopped()?;

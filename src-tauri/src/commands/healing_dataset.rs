@@ -96,6 +96,7 @@ fn trim_for_prompt(s: &str, max_chars: usize) -> String {
 /// 결정 기록을 JSONL append. 파일이 없으면 생성. record 시점에 embedding 계산해
 /// 저장 — 이후 recall_search가 순수 cosine으로 검색 가능 (네트워크 0회).
 /// Phase 120: approve 시 자동 학습 루프 트리거(fire-and-forget).
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn record_healing_decision(
     app: tauri::AppHandle,

@@ -47,12 +47,11 @@ fn call_query(l: SourceLang) -> &'static str {
 
 // ─── 파일 파싱 ────────────────────────────────────────────────────────────────
 
+/// (함수 정의 목록, (caller, rel_path, callee) 엣지 목록)
+type FileCallExtract = (Vec<String>, Vec<(String, String, String)>);
+
 /// 한 파일에서 함수 정의 목록과 (caller, rel_path, callee) 엣지를 추출.
-fn parse_file_for_calls(
-    path: &Path,
-    lang: SourceLang,
-    root: &Path,
-) -> Option<(Vec<String>, Vec<(String, String, String)>)> {
+fn parse_file_for_calls(path: &Path, lang: SourceLang, root: &Path) -> Option<FileCallExtract> {
     let source = std::fs::read_to_string(path).ok()?;
     if source.len() > 500_000 {
         return None;

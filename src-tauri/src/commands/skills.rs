@@ -411,6 +411,7 @@ fn render_skill_for_prompt(skill: &Skill) -> String {
 
 /// ReAct에서 호출. goal 자연어 → 가장 관련도 높은 N개 skill 반환.
 /// 1차: 임베딩 cosine, 실패 시 토큰 overlap fallback.
+#[allow(clippy::needless_return)]
 pub async fn find_relevant_skills(goal: &str, limit: usize) -> Vec<Skill> {
     let trimmed = goal.trim();
     if trimmed.is_empty() {

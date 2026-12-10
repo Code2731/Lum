@@ -183,7 +183,7 @@ fn search_local_index(embedding: &[f32], limit: usize) -> Vec<String> {
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     scored
         .into_iter()
-        .take(limit.max(1).min(20))
+        .take(limit.clamp(1, 20))
         .map(|(_, c)| c)
         .collect()
 }

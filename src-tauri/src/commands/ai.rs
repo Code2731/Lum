@@ -319,8 +319,7 @@ fn xllm_body(
         .max_seq_len
         .unwrap_or(4096)
         .saturating_div(2)
-        .max(512)
-        .min(8192);
+        .clamp(512, 8192);
 
     // 이미지 있으면 OpenAI vision 포맷 (content: Array), 없으면 단순 string
     let content = if images.is_empty() {
@@ -706,8 +705,8 @@ async fn call_xllm_http_once(
     let url = format!("{}/v1/chat/completions", base_url);
 
     // 서버의 실제 로드된 모델 ID 사용 (MLX-LM·TabbyAPI 공통)
-    let actual_model = get_server_model_id(client, &base_url, config.coding_model.as_deref()).await;
-    let body = xllm_body(&config, &actual_model, prompt, false, &[]);
+    let actual_model = get_server_model_id(client, base_url, config.coding_model.as_deref()).await;
+    let body = xllm_body(config, &actual_model, prompt, false, &[]);
 
     let mut req = client.post(&url).json(&body);
     if let Some(key) = config.xllm_api_key.as_ref() {
@@ -1645,6 +1644,7 @@ pub async fn generate_ai_command(
 
 /// ⑥ EPD 스트리밍 AI 커맨드 — 첫 토큰을 즉시 `xllm_token` 이벤트로 전달
 /// Gemini 모델은 SSE를 지원하지 않으므로 비스트리밍 폴백
+#[allow(clippy::too_many_arguments)]
 #[command]
 pub async fn stream_ai_command(
     app: tauri::AppHandle,
@@ -1697,7 +1697,7 @@ pub async fn stream_ai_command(
     let config = load_config()?;
     let cancel = cancel_flag.flag_for(request_id.as_deref());
     let _cancel_guard = AiStreamCancelGuard {
-        state: &*cancel_flag,
+        state: &cancel_flag,
         request_id: request_id.clone(),
     };
     let forced_backend = backend.as_deref().map(|b| b.trim().to_lowercase());
@@ -1919,7 +1919,7 @@ pub async fn stream_ai_command(
             );
             return Ok(_text);
         }
-        return match result {
+        match result {
             Ok((text, _)) => Ok(text),
             Err(err) if is_network_error(&err) => {
                 let xllm_urls = config.xllm_url_candidates();
@@ -1929,7 +1929,7 @@ pub async fn stream_ai_command(
                 )))
             }
             Err(err) => Err(err),
-        };
+        }
     }
 }
 

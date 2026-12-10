@@ -13,6 +13,8 @@ use tree_sitter::{Node, Parser, Query, QueryCursor};
 
 const CHUNK_SIZE: usize = 600;
 const CHUNK_OVERLAP: usize = 100;
+/// `rag_context_for_file`가 프롬프트에 넣기 전에 읽는 파일 상한.
+const MAX_RAG_FILE_BYTES: u64 = 2 * 1024 * 1024;
 // 함수/클래스 본문이 이보다 크면 600자 fallback으로 내부 분할 — 매우 긴 함수가
 // 단일 임베딩으로 묶이면 검색 정밀도 저하. Module 헤더에도 동일 제한 적용.
 const AST_CHUNK_MAX_CHARS: usize = 2000;
@@ -452,7 +454,7 @@ fn rank_search_results(
     lexical: &[(usize, f32)],
     limit: usize,
 ) -> Vec<SearchResult> {
-    let limit = limit.max(1).min(20);
+    let limit = limit.clamp(1, 20);
     let ranked: Vec<(usize, f32)> = match dense {
         Some(dense) => rrf_fuse(dense, lexical),
         None => lexical.to_vec(),
@@ -608,9 +610,10 @@ pub async fn index_project(root_path: String, model: String) -> Result<IndexResu
 
     // 변경·삭제된 파일의 기존 청크 제거(재적용).
     if !invalidate.is_empty() {
-        memory
-            .entries
-            .retain(|e| !e.file.as_deref().map_or(false, |f| invalidate.contains(f)));
+        memory.entries.retain(|e| match e.file.as_deref() {
+            Some(f) => !invalidate.contains(f),
+            None => true,
+        });
     }
     for rel_path in &deleted_files {
         memory.file_mtimes.remove(rel_path);
@@ -754,19 +757,33 @@ pub async fn rag_context_for_file(
     limit: Option<usize>,
 ) -> Result<String, String> {
     let client = rag_client();
-    let lim = limit.unwrap_or(5).max(1).min(10);
+    let lim = limit.unwrap_or(5).clamp(1, 10);
 
-    let file_content = std::fs::read_to_string(&file_path)
-        .map(|s| {
-            let chars: Vec<char> = s.chars().collect();
-            if chars.len() > 3000 {
-                let t: String = chars[..3000].iter().collect();
-                format!("{}\n... (이하 생략)", t)
-            } else {
-                s
+    let file_content = {
+        let path = std::path::Path::new(&file_path);
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        // .env/SSH 키 같은 민감 파일은 프롬프트 컨텍스트에서 제외 — 클라우드 전송 유출 방지.
+        if crate::path_guard::is_sensitive_file(name) {
+            String::new()
+        } else {
+            match std::fs::metadata(path) {
+                Ok(meta) if meta.is_file() && meta.len() <= MAX_RAG_FILE_BYTES => {
+                    std::fs::read_to_string(path)
+                        .map(|s| {
+                            let chars: Vec<char> = s.chars().collect();
+                            if chars.len() > 3000 {
+                                let t: String = chars[..3000].iter().collect();
+                                format!("{}\n... (이하 생략)", t)
+                            } else {
+                                s
+                            }
+                        })
+                        .unwrap_or_default()
+                }
+                _ => String::new(),
             }
-        })
-        .unwrap_or_default();
+        }
+    };
 
     let snippets = search_with_client(&client, &query, lim).await;
 

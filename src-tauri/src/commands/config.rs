@@ -369,6 +369,7 @@ pub fn save_capability_toggles(
 }
 
 /// xLLM 최적화 설정 저장 (프론트엔드 → 파일)
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn save_xllm_settings(
     app: tauri::AppHandle,
@@ -452,6 +453,7 @@ pub fn save_xllm_base_url(base_url: Option<String>) -> Result<()> {
 }
 
 /// Phase 120: 자동 학습 설정 저장. None인 필드는 그대로 유지(부분 갱신).
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn save_auto_lora_settings(
     enabled: Option<bool>,

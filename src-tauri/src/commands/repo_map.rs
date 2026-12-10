@@ -237,7 +237,7 @@ fn build_graph_and_rank(
         .map(|&node_idx| {
             let file = &graph[node_idx];
             let defs = defs_by_file.get(file).map(|v| v.as_slice()).unwrap_or(&[]);
-            if active_file.map_or(false, |af| af == file) {
+            if matches!(active_file, Some(af) if af == file) {
                 50.0
             } else if defs.iter().any(|d| mentioned_set.contains(d.name.as_str())) {
                 10.0

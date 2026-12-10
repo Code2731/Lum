@@ -31,6 +31,8 @@ const TOOL_OUTPUT_LIMIT: usize = 4000;
 const TOOL_COMMAND_TIMEOUT_SECS: u64 = 120;
 /// 도구 명령 출력 상한(바이트). 초과분은 드레인만 하고 버퍼에 쌓지 않는다.
 const MAX_COMMAND_OUTPUT_BYTES: usize = 1024 * 1024;
+/// SCIP 정밀 도구(동기 서브프로세스/그래프 빌드)의 wall-clock 상한.
+const SCIP_TOOL_TIMEOUT_SECS: u64 = 30;
 const REFLEXION_TIMEOUT_SECS: u64 = 8;
 
 // cwd 외부 또는 이 디렉터리 안에 떨어지는 경로는 모두 거부.
@@ -683,14 +685,16 @@ fn parse_thought(text: &str) -> String {
 fn parse_answer(text: &str) -> Option<String> {
     let mut answer: Option<String> = None;
     for line in text.lines() {
-        if answer.is_none() {
-            if let Some(rest) = line.trim_start().strip_prefix("ANSWER:") {
-                answer = Some(rest.trim().to_string());
+        match answer.as_mut() {
+            Some(body) => {
+                body.push('\n');
+                body.push_str(line);
             }
-        } else {
-            let body = answer.as_mut().expect("answer set above");
-            body.push('\n');
-            body.push_str(line);
+            None => {
+                if let Some(rest) = line.trim_start().strip_prefix("ANSWER:") {
+                    answer = Some(rest.trim().to_string());
+                }
+            }
         }
     }
     answer.map(|a| a.trim().to_string())
@@ -739,6 +743,7 @@ async fn run_reflexion(
 
 // ─── 도구 실행 ────────────────────────────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 async fn run_tool(
     app: &AppHandle,
     tool: &str,
@@ -831,9 +836,26 @@ async fn run_tool(
         "find_callers" => run_find_callers_tool(args, cwd),
         "find_callees" => run_find_callees_tool(args, cwd),
         "trace_dependents" => run_trace_dependents_tool(args, cwd),
-        "precise_callers" => run_precise_callers_tool(args, cwd, scip_tools_enabled),
-        "precise_definition" => run_precise_definition_tool(args, cwd, scip_tools_enabled),
-        "scip_status" => run_scip_status_tool(cwd),
+        "precise_callers" => {
+            let args = args.clone();
+            let cwd = cwd.to_string();
+            run_blocking_tool_with_timeout("precise_callers", move || {
+                run_precise_callers_tool(&args, &cwd, scip_tools_enabled)
+            })
+            .await
+        }
+        "precise_definition" => {
+            let args = args.clone();
+            let cwd = cwd.to_string();
+            run_blocking_tool_with_timeout("precise_definition", move || {
+                run_precise_definition_tool(&args, &cwd, scip_tools_enabled)
+            })
+            .await
+        }
+        "scip_status" => {
+            let cwd = cwd.to_string();
+            run_blocking_tool_with_timeout("scip_status", move || run_scip_status_tool(&cwd)).await
+        }
         "write_file" => write_file_tool(args, cwd),
         "apply_patch" => apply_patch_tool(args, cwd),
         "delete_file" => delete_file_tool(args, cwd),
@@ -865,6 +887,28 @@ where
     match await_with_cancel(future).await {
         Some(v) => v,
         None => tool_cancel_message(tool_name),
+    }
+}
+
+/// 동기(블로킹) 도구를 별도 스레드에서 실행하고 wall-clock 타임아웃을 적용한다.
+/// SCIP 서브프로세스가 멈춰도 UI/async 워커가 영구 점유되지 않게 한다.
+async fn run_blocking_tool_with_timeout<F>(tool_name: &str, f: F) -> String
+where
+    F: FnOnce() -> String + Send + 'static,
+{
+    use tokio::time::{timeout, Duration};
+    match timeout(
+        Duration::from_secs(SCIP_TOOL_TIMEOUT_SECS),
+        tokio::task::spawn_blocking(f),
+    )
+    .await
+    {
+        Ok(Ok(value)) => value,
+        Ok(Err(e)) => format!("{tool_name} 실행 실패 (blocking task): {e}"),
+        Err(_) => format!(
+            "{tool_name} 타임아웃 ({}초 초과) — SCIP 인덱스/서브프로세스를 확인하세요.",
+            SCIP_TOOL_TIMEOUT_SECS
+        ),
     }
 }
 
@@ -982,9 +1026,7 @@ fn normalize_tool_key(raw: &str) -> Option<String> {
 }
 
 fn normalize_tool_whitelist(list: Option<Vec<String>>) -> Option<HashSet<String>> {
-    let Some(list) = list else {
-        return None;
-    };
+    let list = list?;
     let set: HashSet<String> = list
         .into_iter()
         .filter_map(|s| normalize_tool_key(&s))
@@ -1376,11 +1418,7 @@ fn parse_graph_symbol_from_chunk(content: &str) -> Option<String> {
     }
 
     // 새 포맷: "[fn name | path]" 또는 "[class MyType | path]"
-    let title_and_file = inner.split_once(" | ");
-    if title_and_file.is_none() {
-        return None;
-    }
-    let (symbol_with_kind, _) = title_and_file?;
+    let (symbol_with_kind, _) = inner.split_once(" | ")?;
     let mut split = symbol_with_kind.splitn(2, ' ');
     let kind = split.next()?;
     let symbol = split.next()?.trim();
@@ -1619,11 +1657,7 @@ fn normalize_graph_file_ref(raw: &str) -> String {
         if prefix == "/" {
             "/".to_string()
         } else {
-            if !prefix.is_empty() {
-                format!("{prefix}")
-            } else {
-                "".to_string()
-            }
+            prefix.to_string()
         }
     } else if !prefix.is_empty() {
         if prefix == "//" {
@@ -1803,14 +1837,8 @@ fn query_graph_import_candidates(raw_import: &str) -> Vec<String> {
                 out.push(candidate);
             }
         }
-    } else if tokens.starts_with('.') || tokens.starts_with('/') || tokens.contains('/') {
-        if seen.insert(tokens.clone()) {
-            out.push(tokens);
-        }
-    } else {
-        if seen.insert(tokens.clone()) {
-            out.push(tokens);
-        }
+    } else if seen.insert(tokens.clone()) {
+        out.push(tokens);
     }
 
     out
@@ -2221,10 +2249,7 @@ async fn run_query_graph_tool(args: &serde_json::Value, cwd: &str) -> String {
     }
 
     {
-        let mut sorted_links: Vec<_> = module_links
-            .into_iter()
-            .map(|((from, to), score)| ((from, to), score))
-            .collect();
+        let mut sorted_links: Vec<_> = module_links.into_iter().collect();
         sorted_links.sort_by(|a, b| {
             b.1.partial_cmp(&a.1)
                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -3220,7 +3245,11 @@ fn latest_recoverable_run_in(roots: &[PathBuf]) -> Option<(PathBuf, BackupManife
                 continue;
             }
             let key = run_sort_key(&run_dir);
-            if best.as_ref().map_or(true, |(_, _, k)| key > *k) {
+            let is_newer = match best.as_ref() {
+                Some((_, _, current)) => key > *current,
+                None => true,
+            };
+            if is_newer {
                 best = Some((run_dir, manifest, key));
             }
         }
@@ -3409,7 +3438,7 @@ pub fn classify_change_risk(rel_path: &str) -> ChangeRisk {
         "docker-compose.yaml",
         "makefile",
     ];
-    if HIGH_FILENAMES.iter().any(|h| file_name == *h) {
+    if HIGH_FILENAMES.contains(&file_name) {
         return ChangeRisk::High;
     }
     if file_name.starts_with(".env") {
@@ -3664,9 +3693,8 @@ fn apply_patch_tool(args: &serde_json::Value, cwd: &str) -> String {
     };
     if indices.next().is_some() {
         // 2건+ 매칭 — 정확한 카운트는 비싸니 보고 안 함.
-        return format!(
-            "오류: search 문자열이 2회 이상 매칭됩니다. 모호성 방지를 위해 거부 — 앞뒤 컨텍스트를 더 포함시켜 1회만 매칭되게 하세요.",
-        );
+        return "오류: search 문자열이 2회 이상 매칭됩니다. 모호성 방지를 위해 거부 — 앞뒤 컨텍스트를 더 포함시켜 1회만 매칭되게 하세요."
+            .to_string();
     }
 
     // 정확히 1회 매칭 — 직접 splice로 새 content 구성.
@@ -3715,6 +3743,7 @@ fn delete_file_tool(args: &serde_json::Value, cwd: &str) -> String {
 
 // ─── 메인 ReAct 루프 ─────────────────────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 #[command]
 pub async fn react_agent_run(
     app: AppHandle,

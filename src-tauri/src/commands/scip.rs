@@ -289,7 +289,7 @@ fn symbol_token_match(query: &str, symbol_text: &str) -> bool {
     }
     let tail = symbol
         .split(['#', '/', '.', ':', '<', '>', '(', ')'].as_ref())
-        .last()
+        .next_back()
         .unwrap_or(symbol)
         .trim();
     let tail_lower = tail.to_ascii_lowercase();

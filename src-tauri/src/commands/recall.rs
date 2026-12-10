@@ -218,7 +218,7 @@ pub async fn recall_search(
     }
 
     hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-    hits.truncate(limit.max(1).min(100));
+    hits.truncate(limit.clamp(1, 100));
     Ok(hits)
 }
 

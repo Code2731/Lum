@@ -123,7 +123,7 @@ pub async fn search_history(
 
     Ok(scored
         .into_iter()
-        .take(limit.max(1).min(50))
+        .take(limit.clamp(1, 50))
         .map(|(_, e)| e.clone())
         .collect())
 }
