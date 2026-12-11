@@ -44,6 +44,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 150 — 의존성 감사**:
   - 코드에서 사용되지 않는 `ansi-to-react` 제거 — `linkify-it` 고위험(쿼드라틱 DoS) 전이 의존성 해소.
   - `npm audit --omit=dev --audit-level=high` 0 vulnerabilities.
+- **Phase 151 — 워크스페이스 목록 가상화**:
+  - `WarpListView` 블록 목록을 `react-virtuoso`로 전환(`customScrollParent`), 500줄 row JSX를 `renderBlockRow`로 추출.
+  - `deltaOpenId` 스크롤을 `scrollToIndex`로 변경, 행 간격은 `mb-1.5`로 유지.
+  - 테스트는 jsdom 한계로 `react-virtuoso`를 전체 렌더 목으로 대체.
 - **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,183, `tsc`/`lint`/`fmt` 통과.
 
 ## Build & Dev Commands

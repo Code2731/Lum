@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, memo } from "react";
 import { createPortal } from "react-dom";
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { CheckCircle2, XCircle, Clock, ChevronDown, ChevronRight, Copy, TerminalSquare, Search, MoreHorizontal, Share2, RotateCcw } from "lucide-react";
 import { ActionFlowBar } from "@/components/ui/action-flow-bar";
 import { IconButton } from "@/components/ui/icon-button";
@@ -123,6 +124,7 @@ const WarpListView: React.FC<Props> = ({
   const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(value, max));
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "failed" | "success" | "compared">("all");
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
@@ -150,6 +152,7 @@ const WarpListView: React.FC<Props> = ({
   const [timelineRiskFilter, setTimelineRiskFilter] = useState<"all" | TimelineRisk>("all");
   const outputRefs = useRef<Record<string, HTMLPreElement | null>>({});
   const blockRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const virtuosoRef = useRef<VirtuosoHandle>(null);
   const deltaButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const menuButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const menuContainerRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -499,10 +502,9 @@ const WarpListView: React.FC<Props> = ({
 
   useEffect(() => {
     if (!deltaOpenId) return;
-    const row = blockRowRefs.current[deltaOpenId];
-    if (!row) return;
-    if (typeof row.scrollIntoView === "function") {
-      row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const index = filtered.findIndex((b) => b.id === deltaOpenId);
+    if (index >= 0) {
+      virtuosoRef.current?.scrollToIndex({ index, align: "center" });
     }
   }, [deltaOpenId]);
   useEffect(() => {
@@ -1450,8 +1452,471 @@ const WarpListView: React.FC<Props> = ({
     onClearCompareResults,
   ]);
 
+  const renderBlockRow = (b: CommandBlock) => {
+    const ok         = b.exitCode === 0 || b.exitCode === null;
+    const isExpanded = expanded.has(b.id);
+    const dur        = fmtDuration(b);
+    const hasOutput  = b.output.trim().length > 0;
+    const localQuery = blockSearch[b.id] ?? "";
+    const matchCount = hasOutput ? countMatches(b.output, localQuery) : 0;
+    const cursor = Math.min(blockSearchCursor[b.id] ?? 0, Math.max(0, matchCount - 1));
+    const moveCursor = (dir: 1 | -1) => moveBlockSearchCursor(b.id, dir);
+    const compare = compareResultByBlock[b.id];
+
+    const isSelected = deltaOpenId === b.id;
+    return (
+      <div
+        key={b.id}
+        ref={(el) => { blockRowRefs.current[b.id] = el; }}
+        aria-current={isSelected ? "true" : undefined}
+        className={`relative mb-1.5 rounded-xl border ${
+          ok ? "border-white/8 bg-white/[0.018]" : "border-red-500/20 bg-red-500/[0.03]"
+        }`}
+      >
+        {/* header */}
+        <div
+          className={`flex items-center gap-2 px-3 py-2 ${hasOutput ? "cursor-pointer hover:bg-white/3" : ""} group select-none`}
+          onClick={() => hasOutput && toggle(b.id)}
+        >
+          {ok ? (
+            <CheckCircle2 size={11} className="text-green-400 shrink-0" />
+          ) : (
+            <XCircle size={11} className="text-red-400 shrink-0" />
+          )}
+
+          <span className="flex-1 min-w-0 text-sm font-mono truncate">
+            <span className="text-white/25 mr-1">$</span>
+            {b.command ? <SyntaxCmd cmd={b.command} /> : <span className="text-white/30">…</span>}
+          </span>
+
+          {dur && (
+            <span className="flex items-center gap-0.5 text-xs text-white/20 shrink-0 tabular-nums">
+              <Clock size={8} />
+              {dur}
+            </span>
+          )}
+          {compare && (
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                ref={(el) => { deltaButtonRefs.current[b.id] = el; }}
+                className="text-xs tabular-nums px-1 py-0.5 rounded border border-cyan-300/25 bg-cyan-300/10 text-cyan-200 hover:bg-cyan-300/20"
+                title={compare.preview || "출력 변경 요약"}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleDeltaPopover(b.id);
+                }}
+              >
+                Δ +{compare.added}/-{compare.removed}
+              </button>
+              {deltaOpenId === b.id && (
+                (typeof document === "undefined"
+                  ? null
+                  : createPortal(
+                      <div
+                        ref={deltaPopoverRef}
+                        className={`fixed z-30 w-[360px] rounded-lg border border-cyan-300/25 bg-[#0b131d]/97 shadow-2xl overflow-hidden ${
+                          deltaPanelPlacement === "up" ? "origin-bottom-right" : "origin-top-right"
+                        }`}
+                        style={{
+                          left: deltaPanelPosition.x,
+                          top: deltaPanelPosition.y,
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                  <div className="px-2.5 py-1.5 border-b border-white/10 text-xs text-cyan-200 tabular-nums">
+                    재시도+비교 · +{compare.added} / -{compare.removed}
+                  </div>
+                  <div className="px-2 py-1.5 border-b border-white/10 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      className="text-xs px-2 py-0.5 rounded border border-white/15 text-white/75 hover:bg-white/[0.08]"
+                      onClick={() => {
+                        navigator.clipboard.writeText(buildDiffText(b.command, compare)).catch(() => {});
+                      }}
+                    >
+                      복사 Diff
+                    </button>
+                    {onExplainDiff && (
+                      <button
+                        type="button"
+                        className="text-xs px-2 py-0.5 rounded border border-cyan-300/30 text-cyan-200 hover:bg-cyan-300/12"
+                        onClick={() => {
+                          onExplainDiff(buildDiffText(b.command, compare));
+                        }}
+                      >
+                        AI 해석
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-56 overflow-y-auto p-2 space-y-2">
+                    {compare.addedLines.length > 0 && (
+                      <div>
+                        <div className="text-xs text-emerald-300 mb-1">추가</div>
+                        <pre className="text-xs font-mono whitespace-pre-wrap text-emerald-100/90 bg-emerald-500/[0.08] border border-emerald-400/20 rounded p-1.5">
+                          {compare.addedLines.map((l) => `+ ${l}`).join("\n")}
+                        </pre>
+                      </div>
+                    )}
+                    {compare.removedLines.length > 0 && (
+                      <div>
+                        <div className="text-xs text-rose-300 mb-1">제거</div>
+                        <pre className="text-xs font-mono whitespace-pre-wrap text-rose-100/90 bg-rose-500/[0.08] border border-rose-400/20 rounded p-1.5">
+                          {compare.removedLines.map((l) => `- ${l}`).join("\n")}
+                        </pre>
+                      </div>
+                    )}
+                    {compare.addedLines.length === 0 && compare.removedLines.length === 0 && (
+                      <div className="text-xs text-white/55">라인 변화가 감지되지 않았습니다.</div>
+                    )}
+                  </div>
+                      </div>,
+                      document.body,
+                    ))
+              )}
+            </div>
+          )}
+
+          {b.endedAt && (
+            <span className="text-xs text-white/15 shrink-0 tabular-nums">
+              {new Date(b.endedAt).toLocaleTimeString()}
+            </span>
+          )}
+
+          <IconButton
+            tooltip="명령어 복사"
+            onClick={(e) => { e.stopPropagation(); navigator.clipboard.writeText(b.command).catch(() => {}); }}
+            className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-white/30 hover:text-white/70 transition-all shrink-0"
+          >
+            <Copy size={9} />
+          </IconButton>
+
+          {onExecute && b.command && (
+            <IconButton
+              tooltip="다시 실행"
+              onClick={(e) => { e.stopPropagation(); onExecute(b.command + "\r"); }}
+              className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-white/30 hover:text-accent transition-all shrink-0"
+            >
+              <TerminalSquare size={9} />
+            </IconButton>
+          )}
+          {!ok && onAskAIForFix && (
+            <IconButton
+              tooltip="AI로 실패 분석"
+              onClick={(e) => {
+                e.stopPropagation();
+                const payload = [
+                  `command: ${b.command}`,
+                  `exit: ${b.exitCode ?? "?"}`,
+                  b.output.trim().slice(-4000),
+                ].join("\n\n");
+                onAskAIForFix(payload);
+              }}
+              className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-white/30 hover:text-amber-300 transition-all shrink-0"
+            >
+              <Search size={9} />
+            </IconButton>
+          )}
+
+          <div className="relative shrink-0">
+            <IconButton
+              ref={(el) => { menuButtonRefs.current[b.id] = el; }}
+              tooltip="블록 액션"
+              aria-label="블록 액션"
+              aria-haspopup="menu"
+              aria-expanded={menuOpenId === b.id}
+              aria-controls={`block-action-menu-${b.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpenId((prev) => (prev === b.id ? null : b.id));
+              }}
+              className={`opacity-0 group-hover:opacity-100 focus-visible:opacity-100 ${
+                menuOpenId === b.id ? "opacity-100" : ""
+              } p-0.5 rounded text-white/30 hover:text-white/70 focus-visible:ring-1 focus-visible:ring-cyan-300/55 transition-all shrink-0`}
+            >
+              <MoreHorizontal size={10} />
+            </IconButton>
+            {menuOpenId === b.id && (
+              (typeof document === "undefined"
+                ? null
+                : createPortal(
+                    <div
+                      id={`block-action-menu-${b.id}`}
+                      ref={(el) => { menuContainerRefs.current[b.id] = el; }}
+                      role="menu"
+                      aria-label="블록 액션 메뉴"
+                      className={`fixed z-30 w-56 rounded-lg border border-white/10 bg-[#0f151f]/96 backdrop-blur-sm shadow-2xl overflow-hidden ${
+                        menuPlacement === "up" ? "bottom-full mb-1" : "top-full mt-1"
+                      }`}
+                      style={{
+                        left: menuPosition.x,
+                        top: menuPosition.y,
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      onBlurCapture={(e) => {
+                        const menuContainer = menuContainerRefs.current[b.id];
+                        const menuButton = menuButtonRefs.current[b.id];
+                        if (isTargetInsideTargets(e.relatedTarget, [menuContainer, menuButton])) return;
+                        closeMenuById(b.id, false);
+                      }}
+                      onKeyDown={(e) => {
+                        const currentMenuItems = menuItemRefs.current[b.id] ?? [];
+                        const last = Math.max(0, currentMenuItems.length - 1);
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          closeMenuById(b.id, true);
+                          return;
+                        }
+                        if (e.key === "Tab") {
+                          closeMenuById(b.id, false);
+                          return;
+                        }
+                        if (e.altKey) {
+                          const key = e.key.toLowerCase();
+                          let handled = false;
+                          if (key === "c") handled = triggerMenuShortcut(b.id, 0);
+                          if (key === "f") handled = triggerMenuShortcut(b.id, 1);
+                          if (key === "s") handled = triggerMenuShortcut(b.id, 2);
+                          if (key === "r" && onRetryWithDiff) handled = triggerMenuShortcut(b.id, 3);
+                          if (handled) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }
+                          return;
+                        }
+                        if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const next = menuActiveIndex >= last ? 0 : menuActiveIndex + 1;
+                          currentMenuItems[next]?.focus();
+                          setMenuActiveIndex(next);
+                          return;
+                        }
+                        if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const next = menuActiveIndex <= 0 ? last : menuActiveIndex - 1;
+                          currentMenuItems[next]?.focus();
+                          setMenuActiveIndex(next);
+                          return;
+                        }
+                        if (e.key === "Home") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          currentMenuItems[0]?.focus();
+                          setMenuActiveIndex(0);
+                          return;
+                        }
+                        if (e.key === "End") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          currentMenuItems[last]?.focus();
+                          setMenuActiveIndex(last);
+                          return;
+                        }
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          currentMenuItems[menuActiveIndex]?.click();
+                          return;
+                        }
+                      }}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label="동시 복사 (Alt+C)"
+                        aria-keyshortcuts="Alt+C"
+                        title="Alt+C"
+                        className="w-full px-2.5 py-1.5 text-left text-sm text-white/78 hover:bg-white/[0.08] flex items-center justify-between gap-2"
+                        tabIndex={menuOpenId === b.id && menuActiveIndex === 0 ? 0 : -1}
+                        ref={(el) => {
+                          setMenuItemRef(b.id, 0, el);
+                        }}
+                        onFocus={() => setMenuActiveIndex(0)}
+                        onClick={() => {
+                          navigator.clipboard.writeText(`$ ${b.command}\n${b.output.trim()}`).catch(() => {});
+                          closeMenuById(b.id, false);
+                        }}
+                      >
+                        <span>동시 복사</span>
+                        <span className="text-xs text-white/35 tabular-nums">Alt+C</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label="블록 내 찾기 (Alt+F)"
+                        aria-keyshortcuts="Alt+F"
+                        title="Alt+F"
+                        className="w-full px-2.5 py-1.5 text-left text-sm text-white/78 hover:bg-white/[0.08] flex items-center justify-between gap-2"
+                        tabIndex={menuOpenId === b.id && menuActiveIndex === 1 ? 0 : -1}
+                        ref={(el) => {
+                          setMenuItemRef(b.id, 1, el);
+                        }}
+                        onFocus={() => setMenuActiveIndex(1)}
+                        onClick={() => openFindWithin(b.id)}
+                      >
+                        <span>블록 내 찾기</span>
+                        <span className="text-xs text-white/35 tabular-nums">Alt+F</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label="스냅샷 공유 (Alt+S)"
+                        aria-keyshortcuts="Alt+S"
+                        title="Alt+S"
+                        className="w-full px-2.5 py-1.5 text-left text-sm text-white/78 hover:bg-white/[0.08] flex items-center justify-between gap-2"
+                        tabIndex={menuOpenId === b.id && menuActiveIndex === 2 ? 0 : -1}
+                        ref={(el) => {
+                          setMenuItemRef(b.id, 2, el);
+                        }}
+                        onFocus={() => setMenuActiveIndex(2)}
+                        onClick={() => {
+                          const snapshot = [
+                            `### ${new Date(b.startedAt).toLocaleString()}`,
+                            "```sh",
+                            `$ ${b.command}`,
+                            "```",
+                            "```txt",
+                            b.output.trim(),
+                            "```",
+                          ].join("\n");
+                          navigator.clipboard.writeText(snapshot).catch(() => {});
+                          closeMenuById(b.id, false);
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <Share2 size={11} />
+                          스냅샷 공유
+                        </span>
+                        <span className="text-xs text-white/35 tabular-nums">Alt+S</span>
+                      </button>
+                      {onRetryWithDiff && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-label="재시도+비교 (Alt+R)"
+                          aria-keyshortcuts="Alt+R"
+                          title="Alt+R"
+                          className="w-full px-2.5 py-1.5 text-left text-sm text-white/78 hover:bg-white/[0.08] flex items-center justify-between gap-2"
+                          tabIndex={menuOpenId === b.id && menuActiveIndex === 3 ? 0 : -1}
+                          ref={(el) => {
+                            setMenuItemRef(b.id, 3, el);
+                          }}
+                          onFocus={() => setMenuActiveIndex(3)}
+                          onClick={() => {
+                            onRetryWithDiff(b);
+                            closeMenuById(b.id, false);
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <RotateCcw size={11} />
+                            재시도+비교
+                          </span>
+                          <span className="text-xs text-white/35 tabular-nums">Alt+R</span>
+                        </button>
+                      )}
+                      {compare && (
+                        <div className="px-2.5 py-1.5 border-t border-white/10">
+                          <div className="text-xs text-cyan-200/90 tabular-nums">
+                            Δ +{compare.added}/-{compare.removed}
+                          </div>
+                          {compare.preview && (
+                            <div className="text-xs text-white/50 leading-relaxed mt-0.5 break-words">
+                              {compare.preview}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <div className="px-2.5 py-1 border-t border-white/10 text-xs text-white/35">
+                        ↑/↓ 이동 · Enter 실행 · Esc 닫기
+                      </div>
+                    </div>,
+                    document.body,
+                  ))
+            )}
+          </div>
+
+          {hasOutput && (
+            <span className="text-white/20 shrink-0">
+              {isExpanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+            </span>
+          )}
+        </div>
+
+        {/* output */}
+        {hasOutput && isExpanded && (
+          <div className="relative border-t border-white/5">
+            <div className="flex items-center gap-2 px-3 py-1.5 border-b border-white/6 bg-white/[0.02]">
+              <Search size={10} className="text-white/35 shrink-0" />
+              <input
+                value={localQuery}
+                onChange={(e) => {
+                  setBlockSearch((prev) => ({ ...prev, [b.id]: e.target.value }));
+                  setBlockSearchCursor((prev) => ({ ...prev, [b.id]: 0 }));
+                  setActiveSearchBlockId(b.id);
+                }}
+                onFocus={() => setActiveSearchBlockId(b.id)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" && e.key !== "F3") return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  moveCursor(e.shiftKey ? -1 : 1);
+                }}
+                placeholder="블록 내 검색"
+                className="flex-1 bg-transparent border-none outline-none text-xs text-white/80 placeholder:text-white/30"
+                onClick={(e) => e.stopPropagation()}
+              />
+              {localQuery.trim() && (
+                <>
+                  <button
+                    type="button"
+                    className="text-xs px-1 py-0.5 rounded border border-white/14 text-white/58 hover:text-white/80 hover:bg-white/[0.08]"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      moveCursor(-1);
+                    }}
+                  >
+                    Prev
+                  </button>
+                  <button
+                    type="button"
+                    className="text-xs px-1 py-0.5 rounded border border-white/14 text-white/58 hover:text-white/80 hover:bg-white/[0.08]"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      moveCursor(1);
+                    }}
+                  >
+                    Next
+                  </button>
+                  <span className="text-xs text-amber-200/80 tabular-nums min-w-[44px] text-right">
+                    {matchCount > 0 ? `${cursor + 1}/${matchCount}` : "0/0"}
+                  </span>
+                </>
+              )}
+            </div>
+            <pre
+              ref={(el) => { outputRefs.current[b.id] = el; }}
+              className="px-3 py-2 text-xs font-mono text-white/40 whitespace-pre-wrap max-h-52 overflow-y-auto leading-relaxed bg-[#0d1117]"
+            >
+              {renderHighlightedWithCursor(b.output.trim(), localQuery, cursor)}
+            </pre>
+            <IconButton
+              tooltip="출력 복사"
+              onClick={() => navigator.clipboard.writeText(b.output.trim()).catch(() => {})}
+              className="absolute top-2 right-2 p-1 rounded text-white/20 hover:text-white/60 hover:bg-white/5 transition-colors"
+            >
+              <Copy size={9} />
+            </IconButton>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <section className="p-3 space-y-1.5 overflow-y-auto h-full" aria-label="명령 블록 리스트">
+    <section ref={setScrollParent} className="p-3 space-y-1.5 overflow-y-auto h-full" aria-label="명령 블록 리스트">
       <div className="sticky top-0 z-10 mb-2 rounded-xl border border-white/10 bg-[#0f151f]/92 backdrop-blur-sm p-2 space-y-2">
         <div className="flex items-center gap-2 px-1">
           <Search size={12} className="text-white/35 shrink-0" />
@@ -2303,471 +2768,15 @@ const WarpListView: React.FC<Props> = ({
         </div>
       )}
 
-      {filtered.map((b) => {
-        const ok         = b.exitCode === 0 || b.exitCode === null;
-        const isExpanded = expanded.has(b.id);
-        const dur        = fmtDuration(b);
-        const hasOutput  = b.output.trim().length > 0;
-        const localQuery = blockSearch[b.id] ?? "";
-        const matchCount = hasOutput ? countMatches(b.output, localQuery) : 0;
-        const cursor = Math.min(blockSearchCursor[b.id] ?? 0, Math.max(0, matchCount - 1));
-        const moveCursor = (dir: 1 | -1) => moveBlockSearchCursor(b.id, dir);
-        const compare = compareResultByBlock[b.id];
-
-        const isSelected = deltaOpenId === b.id;
-        return (
-          <div
-            key={b.id}
-            ref={(el) => { blockRowRefs.current[b.id] = el; }}
-            aria-current={isSelected ? "true" : undefined}
-            // M24 완화: 화면 밖 블록의 레이아웃/페인트를 브라우저가 건너뛰게 한다.
-            // Virtuoso 전면 도입은 blockRowRefs/scrollIntoView 결합 때문에 후속 과제로 남긴다.
-            style={{ contentVisibility: "auto", containIntrinsicSize: "120px" } as React.CSSProperties}
-            className={`relative rounded-xl border ${
-              ok ? "border-white/8 bg-white/[0.018]" : "border-red-500/20 bg-red-500/[0.03]"
-            }`}
-          >
-            {/* header */}
-            <div
-              className={`flex items-center gap-2 px-3 py-2 ${hasOutput ? "cursor-pointer hover:bg-white/3" : ""} group select-none`}
-              onClick={() => hasOutput && toggle(b.id)}
-            >
-              {ok ? (
-                <CheckCircle2 size={11} className="text-green-400 shrink-0" />
-              ) : (
-                <XCircle size={11} className="text-red-400 shrink-0" />
-              )}
-
-              <span className="flex-1 min-w-0 text-sm font-mono truncate">
-                <span className="text-white/25 mr-1">$</span>
-                {b.command ? <SyntaxCmd cmd={b.command} /> : <span className="text-white/30">…</span>}
-              </span>
-
-              {dur && (
-                <span className="flex items-center gap-0.5 text-xs text-white/20 shrink-0 tabular-nums">
-                  <Clock size={8} />
-                  {dur}
-                </span>
-              )}
-              {compare && (
-                <div className="relative shrink-0">
-                  <button
-                    type="button"
-                    ref={(el) => { deltaButtonRefs.current[b.id] = el; }}
-                    className="text-xs tabular-nums px-1 py-0.5 rounded border border-cyan-300/25 bg-cyan-300/10 text-cyan-200 hover:bg-cyan-300/20"
-                    title={compare.preview || "출력 변경 요약"}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleDeltaPopover(b.id);
-                    }}
-                  >
-                    Δ +{compare.added}/-{compare.removed}
-                  </button>
-                  {deltaOpenId === b.id && (
-                    (typeof document === "undefined"
-                      ? null
-                      : createPortal(
-                          <div
-                            ref={deltaPopoverRef}
-                            className={`fixed z-30 w-[360px] rounded-lg border border-cyan-300/25 bg-[#0b131d]/97 shadow-2xl overflow-hidden ${
-                              deltaPanelPlacement === "up" ? "origin-bottom-right" : "origin-top-right"
-                            }`}
-                            style={{
-                              left: deltaPanelPosition.x,
-                              top: deltaPanelPosition.y,
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                      <div className="px-2.5 py-1.5 border-b border-white/10 text-xs text-cyan-200 tabular-nums">
-                        재시도+비교 · +{compare.added} / -{compare.removed}
-                      </div>
-                      <div className="px-2 py-1.5 border-b border-white/10 flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          className="text-xs px-2 py-0.5 rounded border border-white/15 text-white/75 hover:bg-white/[0.08]"
-                          onClick={() => {
-                            navigator.clipboard.writeText(buildDiffText(b.command, compare)).catch(() => {});
-                          }}
-                        >
-                          복사 Diff
-                        </button>
-                        {onExplainDiff && (
-                          <button
-                            type="button"
-                            className="text-xs px-2 py-0.5 rounded border border-cyan-300/30 text-cyan-200 hover:bg-cyan-300/12"
-                            onClick={() => {
-                              onExplainDiff(buildDiffText(b.command, compare));
-                            }}
-                          >
-                            AI 해석
-                          </button>
-                        )}
-                      </div>
-                      <div className="max-h-56 overflow-y-auto p-2 space-y-2">
-                        {compare.addedLines.length > 0 && (
-                          <div>
-                            <div className="text-xs text-emerald-300 mb-1">추가</div>
-                            <pre className="text-xs font-mono whitespace-pre-wrap text-emerald-100/90 bg-emerald-500/[0.08] border border-emerald-400/20 rounded p-1.5">
-                              {compare.addedLines.map((l) => `+ ${l}`).join("\n")}
-                            </pre>
-                          </div>
-                        )}
-                        {compare.removedLines.length > 0 && (
-                          <div>
-                            <div className="text-xs text-rose-300 mb-1">제거</div>
-                            <pre className="text-xs font-mono whitespace-pre-wrap text-rose-100/90 bg-rose-500/[0.08] border border-rose-400/20 rounded p-1.5">
-                              {compare.removedLines.map((l) => `- ${l}`).join("\n")}
-                            </pre>
-                          </div>
-                        )}
-                        {compare.addedLines.length === 0 && compare.removedLines.length === 0 && (
-                          <div className="text-xs text-white/55">라인 변화가 감지되지 않았습니다.</div>
-                        )}
-                      </div>
-                          </div>,
-                          document.body,
-                        ))
-                  )}
-                </div>
-              )}
-
-              {b.endedAt && (
-                <span className="text-xs text-white/15 shrink-0 tabular-nums">
-                  {new Date(b.endedAt).toLocaleTimeString()}
-                </span>
-              )}
-
-              <IconButton
-                tooltip="명령어 복사"
-                onClick={(e) => { e.stopPropagation(); navigator.clipboard.writeText(b.command).catch(() => {}); }}
-                className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-white/30 hover:text-white/70 transition-all shrink-0"
-              >
-                <Copy size={9} />
-              </IconButton>
-
-              {onExecute && b.command && (
-                <IconButton
-                  tooltip="다시 실행"
-                  onClick={(e) => { e.stopPropagation(); onExecute(b.command + "\r"); }}
-                  className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-white/30 hover:text-accent transition-all shrink-0"
-                >
-                  <TerminalSquare size={9} />
-                </IconButton>
-              )}
-              {!ok && onAskAIForFix && (
-                <IconButton
-                  tooltip="AI로 실패 분석"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const payload = [
-                      `command: ${b.command}`,
-                      `exit: ${b.exitCode ?? "?"}`,
-                      b.output.trim().slice(-4000),
-                    ].join("\n\n");
-                    onAskAIForFix(payload);
-                  }}
-                  className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-white/30 hover:text-amber-300 transition-all shrink-0"
-                >
-                  <Search size={9} />
-                </IconButton>
-              )}
-
-              <div className="relative shrink-0">
-                <IconButton
-                  ref={(el) => { menuButtonRefs.current[b.id] = el; }}
-                  tooltip="블록 액션"
-                  aria-label="블록 액션"
-                  aria-haspopup="menu"
-                  aria-expanded={menuOpenId === b.id}
-                  aria-controls={`block-action-menu-${b.id}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setMenuOpenId((prev) => (prev === b.id ? null : b.id));
-                  }}
-                  className={`opacity-0 group-hover:opacity-100 focus-visible:opacity-100 ${
-                    menuOpenId === b.id ? "opacity-100" : ""
-                  } p-0.5 rounded text-white/30 hover:text-white/70 focus-visible:ring-1 focus-visible:ring-cyan-300/55 transition-all shrink-0`}
-                >
-                  <MoreHorizontal size={10} />
-                </IconButton>
-                {menuOpenId === b.id && (
-                  (typeof document === "undefined"
-                    ? null
-                    : createPortal(
-                        <div
-                          id={`block-action-menu-${b.id}`}
-                          ref={(el) => { menuContainerRefs.current[b.id] = el; }}
-                          role="menu"
-                          aria-label="블록 액션 메뉴"
-                          className={`fixed z-30 w-56 rounded-lg border border-white/10 bg-[#0f151f]/96 backdrop-blur-sm shadow-2xl overflow-hidden ${
-                            menuPlacement === "up" ? "bottom-full mb-1" : "top-full mt-1"
-                          }`}
-                          style={{
-                            left: menuPosition.x,
-                            top: menuPosition.y,
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                          onBlurCapture={(e) => {
-                            const menuContainer = menuContainerRefs.current[b.id];
-                            const menuButton = menuButtonRefs.current[b.id];
-                            if (isTargetInsideTargets(e.relatedTarget, [menuContainer, menuButton])) return;
-                            closeMenuById(b.id, false);
-                          }}
-                          onKeyDown={(e) => {
-                            const currentMenuItems = menuItemRefs.current[b.id] ?? [];
-                            const last = Math.max(0, currentMenuItems.length - 1);
-                            if (e.key === "Escape") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              closeMenuById(b.id, true);
-                              return;
-                            }
-                            if (e.key === "Tab") {
-                              closeMenuById(b.id, false);
-                              return;
-                            }
-                            if (e.altKey) {
-                              const key = e.key.toLowerCase();
-                              let handled = false;
-                              if (key === "c") handled = triggerMenuShortcut(b.id, 0);
-                              if (key === "f") handled = triggerMenuShortcut(b.id, 1);
-                              if (key === "s") handled = triggerMenuShortcut(b.id, 2);
-                              if (key === "r" && onRetryWithDiff) handled = triggerMenuShortcut(b.id, 3);
-                              if (handled) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                              }
-                              return;
-                            }
-                            if (e.key === "ArrowDown") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              const next = menuActiveIndex >= last ? 0 : menuActiveIndex + 1;
-                              currentMenuItems[next]?.focus();
-                              setMenuActiveIndex(next);
-                              return;
-                            }
-                            if (e.key === "ArrowUp") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              const next = menuActiveIndex <= 0 ? last : menuActiveIndex - 1;
-                              currentMenuItems[next]?.focus();
-                              setMenuActiveIndex(next);
-                              return;
-                            }
-                            if (e.key === "Home") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              currentMenuItems[0]?.focus();
-                              setMenuActiveIndex(0);
-                              return;
-                            }
-                            if (e.key === "End") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              currentMenuItems[last]?.focus();
-                              setMenuActiveIndex(last);
-                              return;
-                            }
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              currentMenuItems[menuActiveIndex]?.click();
-                              return;
-                            }
-                          }}
-                        >
-                          <button
-                            type="button"
-                            role="menuitem"
-                            aria-label="동시 복사 (Alt+C)"
-                            aria-keyshortcuts="Alt+C"
-                            title="Alt+C"
-                            className="w-full px-2.5 py-1.5 text-left text-sm text-white/78 hover:bg-white/[0.08] flex items-center justify-between gap-2"
-                            tabIndex={menuOpenId === b.id && menuActiveIndex === 0 ? 0 : -1}
-                            ref={(el) => {
-                              setMenuItemRef(b.id, 0, el);
-                            }}
-                            onFocus={() => setMenuActiveIndex(0)}
-                            onClick={() => {
-                              navigator.clipboard.writeText(`$ ${b.command}\n${b.output.trim()}`).catch(() => {});
-                              closeMenuById(b.id, false);
-                            }}
-                          >
-                            <span>동시 복사</span>
-                            <span className="text-xs text-white/35 tabular-nums">Alt+C</span>
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            aria-label="블록 내 찾기 (Alt+F)"
-                            aria-keyshortcuts="Alt+F"
-                            title="Alt+F"
-                            className="w-full px-2.5 py-1.5 text-left text-sm text-white/78 hover:bg-white/[0.08] flex items-center justify-between gap-2"
-                            tabIndex={menuOpenId === b.id && menuActiveIndex === 1 ? 0 : -1}
-                            ref={(el) => {
-                              setMenuItemRef(b.id, 1, el);
-                            }}
-                            onFocus={() => setMenuActiveIndex(1)}
-                            onClick={() => openFindWithin(b.id)}
-                          >
-                            <span>블록 내 찾기</span>
-                            <span className="text-xs text-white/35 tabular-nums">Alt+F</span>
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            aria-label="스냅샷 공유 (Alt+S)"
-                            aria-keyshortcuts="Alt+S"
-                            title="Alt+S"
-                            className="w-full px-2.5 py-1.5 text-left text-sm text-white/78 hover:bg-white/[0.08] flex items-center justify-between gap-2"
-                            tabIndex={menuOpenId === b.id && menuActiveIndex === 2 ? 0 : -1}
-                            ref={(el) => {
-                              setMenuItemRef(b.id, 2, el);
-                            }}
-                            onFocus={() => setMenuActiveIndex(2)}
-                            onClick={() => {
-                              const snapshot = [
-                                `### ${new Date(b.startedAt).toLocaleString()}`,
-                                "```sh",
-                                `$ ${b.command}`,
-                                "```",
-                                "```txt",
-                                b.output.trim(),
-                                "```",
-                              ].join("\n");
-                              navigator.clipboard.writeText(snapshot).catch(() => {});
-                              closeMenuById(b.id, false);
-                            }}
-                          >
-                            <span className="inline-flex items-center gap-1.5">
-                              <Share2 size={11} />
-                              스냅샷 공유
-                            </span>
-                            <span className="text-xs text-white/35 tabular-nums">Alt+S</span>
-                          </button>
-                          {onRetryWithDiff && (
-                            <button
-                              type="button"
-                              role="menuitem"
-                              aria-label="재시도+비교 (Alt+R)"
-                              aria-keyshortcuts="Alt+R"
-                              title="Alt+R"
-                              className="w-full px-2.5 py-1.5 text-left text-sm text-white/78 hover:bg-white/[0.08] flex items-center justify-between gap-2"
-                              tabIndex={menuOpenId === b.id && menuActiveIndex === 3 ? 0 : -1}
-                              ref={(el) => {
-                                setMenuItemRef(b.id, 3, el);
-                              }}
-                              onFocus={() => setMenuActiveIndex(3)}
-                              onClick={() => {
-                                onRetryWithDiff(b);
-                                closeMenuById(b.id, false);
-                              }}
-                            >
-                              <span className="inline-flex items-center gap-1.5">
-                                <RotateCcw size={11} />
-                                재시도+비교
-                              </span>
-                              <span className="text-xs text-white/35 tabular-nums">Alt+R</span>
-                            </button>
-                          )}
-                          {compare && (
-                            <div className="px-2.5 py-1.5 border-t border-white/10">
-                              <div className="text-xs text-cyan-200/90 tabular-nums">
-                                Δ +{compare.added}/-{compare.removed}
-                              </div>
-                              {compare.preview && (
-                                <div className="text-xs text-white/50 leading-relaxed mt-0.5 break-words">
-                                  {compare.preview}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                          <div className="px-2.5 py-1 border-t border-white/10 text-xs text-white/35">
-                            ↑/↓ 이동 · Enter 실행 · Esc 닫기
-                          </div>
-                        </div>,
-                        document.body,
-                      ))
-                )}
-              </div>
-
-              {hasOutput && (
-                <span className="text-white/20 shrink-0">
-                  {isExpanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
-                </span>
-              )}
-            </div>
-
-            {/* output */}
-            {hasOutput && isExpanded && (
-              <div className="relative border-t border-white/5">
-                <div className="flex items-center gap-2 px-3 py-1.5 border-b border-white/6 bg-white/[0.02]">
-                  <Search size={10} className="text-white/35 shrink-0" />
-                  <input
-                    value={localQuery}
-                    onChange={(e) => {
-                      setBlockSearch((prev) => ({ ...prev, [b.id]: e.target.value }));
-                      setBlockSearchCursor((prev) => ({ ...prev, [b.id]: 0 }));
-                      setActiveSearchBlockId(b.id);
-                    }}
-                    onFocus={() => setActiveSearchBlockId(b.id)}
-                    onKeyDown={(e) => {
-                      if (e.key !== "Enter" && e.key !== "F3") return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      moveCursor(e.shiftKey ? -1 : 1);
-                    }}
-                    placeholder="블록 내 검색"
-                    className="flex-1 bg-transparent border-none outline-none text-xs text-white/80 placeholder:text-white/30"
-                    onClick={(e) => e.stopPropagation()}
-                  />
-                  {localQuery.trim() && (
-                    <>
-                      <button
-                        type="button"
-                        className="text-xs px-1 py-0.5 rounded border border-white/14 text-white/58 hover:text-white/80 hover:bg-white/[0.08]"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          moveCursor(-1);
-                        }}
-                      >
-                        Prev
-                      </button>
-                      <button
-                        type="button"
-                        className="text-xs px-1 py-0.5 rounded border border-white/14 text-white/58 hover:text-white/80 hover:bg-white/[0.08]"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          moveCursor(1);
-                        }}
-                      >
-                        Next
-                      </button>
-                      <span className="text-xs text-amber-200/80 tabular-nums min-w-[44px] text-right">
-                        {matchCount > 0 ? `${cursor + 1}/${matchCount}` : "0/0"}
-                      </span>
-                    </>
-                  )}
-                </div>
-                <pre
-                  ref={(el) => { outputRefs.current[b.id] = el; }}
-                  className="px-3 py-2 text-xs font-mono text-white/40 whitespace-pre-wrap max-h-52 overflow-y-auto leading-relaxed bg-[#0d1117]"
-                >
-                  {renderHighlightedWithCursor(b.output.trim(), localQuery, cursor)}
-                </pre>
-                <IconButton
-                  tooltip="출력 복사"
-                  onClick={() => navigator.clipboard.writeText(b.output.trim()).catch(() => {})}
-                  className="absolute top-2 right-2 p-1 rounded text-white/20 hover:text-white/60 hover:bg-white/5 transition-colors"
-                >
-                  <Copy size={9} />
-                </IconButton>
-              </div>
-            )}
-          </div>
-        );
-      })}
+      {scrollParent && (
+        <Virtuoso
+          ref={virtuosoRef}
+          data={filtered}
+          customScrollParent={scrollParent}
+          itemContent={(_index, b) => renderBlockRow(b)}
+          increaseViewportBy={400}
+        />
+      )}
     </section>
   );
 };

@@ -3,6 +3,18 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { isPointerOutsideTargets } from "../utils/pointerGuard";
 import WarpListView from "./WarpListView";
 
+// jsdom은 Virtuoso의 측정 기반 가상화를 지원하지 않으므로, 테스트에서는
+// 모든 행을 렌더하는 경량 목으로 대체한다(실제 스크롤 동작은 브라우저에서 검증).
+vi.mock("react-virtuoso", () => ({
+  Virtuoso: ({ data, itemContent }: any) => (
+    <div data-testid="virtuoso-mock">
+      {data.map((item: any, index: number) => (
+        <div key={index}>{itemContent(index, item)}</div>
+      ))}
+    </div>
+  ),
+}));
+
 const now = Date.now();
 
 describe("WarpListView pointer outside helper", () => {
