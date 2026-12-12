@@ -151,8 +151,11 @@ const WarpListView: React.FC<Props> = ({
   const [timelineSelectedOnly, setTimelineSelectedOnly] = useState(false);
   const [timelineRiskFilter, setTimelineRiskFilter] = useState<"all" | TimelineRisk>("all");
   const outputRefs = useRef<Record<string, HTMLPreElement | null>>({});
-  const blockRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const renderBlockRowRef = useRef<(b: CommandBlock) => React.ReactNode>(() => null);
+  const itemContent = useRef((_index: number, b: CommandBlock) =>
+    renderBlockRowRef.current(b),
+  ).current;
   const deltaButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const menuButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const menuContainerRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -354,43 +357,27 @@ const WarpListView: React.FC<Props> = ({
       return next;
     });
 
-  if (blocks.length === 0) {
-    return (
-      <section
-        className="flex h-full flex-col items-center justify-center gap-4 px-4 text-white/20 select-none"
-        aria-label="명령 블록 빈 상태"
-      >
-        <TerminalSquare size={32} />
-        <div className="max-w-sm space-y-3 text-center">
-          <p className="text-xs leading-relaxed">
-            명령어를 실행하면<br />블록으로 표시됩니다.
-          </p>
-          <ActionFlowBar
-            badges={["명령 실행", "블록 생성", "결과 검토"]}
-            helper="실패 블록은 검색, 재실행, 비교 흐름으로 바로 이어집니다."
-            tone="neutral"
-          />
-        </div>
-      </section>
-    );
-  }
-
   const q = query.trim().toLowerCase();
-  const filtered = [...blocks]
-    .reverse()
-    .filter((b) => {
-      const ok = b.exitCode === 0 || b.exitCode === null;
-      if (statusFilter === "failed" && ok) return false;
-      if (statusFilter === "success" && !ok) return false;
-      if (statusFilter === "compared" && !compareResultByBlock[b.id]) return false;
-      if (!q) return true;
-      const compare = compareResultByBlock[b.id];
-      return (
-        b.command.toLowerCase().includes(q)
-        || b.output.toLowerCase().includes(q)
-        || (compare?.preview?.toLowerCase().includes(q) ?? false)
-      );
-    });
+  // Virtuoso data identity를 안정화 — 입력/필터가 그대로면 재계산/재렌더를 피한다.
+  const filtered = useMemo(
+    () =>
+      [...blocks]
+        .reverse()
+        .filter((b) => {
+          const ok = b.exitCode === 0 || b.exitCode === null;
+          if (statusFilter === "failed" && ok) return false;
+          if (statusFilter === "success" && !ok) return false;
+          if (statusFilter === "compared" && !compareResultByBlock[b.id]) return false;
+          if (!q) return true;
+          const compare = compareResultByBlock[b.id];
+          return (
+            b.command.toLowerCase().includes(q)
+            || b.output.toLowerCase().includes(q)
+            || (compare?.preview?.toLowerCase().includes(q) ?? false)
+          );
+        }),
+    [blocks, statusFilter, compareResultByBlock, q],
+  );
 
   const failedCount = blocks.filter((b) => b.exitCode !== 0 && b.exitCode !== null).length;
   const successCount = blocks.length - failedCount;
@@ -517,7 +504,7 @@ const WarpListView: React.FC<Props> = ({
       }
       deltaRestoreFocusRef.current = false;
       deltaRestoreFocusIdRef.current = null;
-    }, 0);
+    }, 80);
     return () => clearTimeout(timer);
   }, [deltaOpenId]);
 
@@ -1452,6 +1439,28 @@ const WarpListView: React.FC<Props> = ({
     onClearCompareResults,
   ]);
 
+  // Rules of Hooks: 조기 return은 모든 훅 호출 이후에만 둔다.
+  if (blocks.length === 0) {
+    return (
+      <section
+        className="flex h-full flex-col items-center justify-center gap-4 px-4 text-white/20 select-none"
+        aria-label="명령 블록 빈 상태"
+      >
+        <TerminalSquare size={32} />
+        <div className="max-w-sm space-y-3 text-center">
+          <p className="text-xs leading-relaxed">
+            명령어를 실행하면<br />블록으로 표시됩니다.
+          </p>
+          <ActionFlowBar
+            badges={["명령 실행", "블록 생성", "결과 검토"]}
+            helper="실패 블록은 검색, 재실행, 비교 흐름으로 바로 이어집니다."
+            tone="neutral"
+          />
+        </div>
+      </section>
+    );
+  }
+
   const renderBlockRow = (b: CommandBlock) => {
     const ok         = b.exitCode === 0 || b.exitCode === null;
     const isExpanded = expanded.has(b.id);
@@ -1467,7 +1476,6 @@ const WarpListView: React.FC<Props> = ({
     return (
       <div
         key={b.id}
-        ref={(el) => { blockRowRefs.current[b.id] = el; }}
         aria-current={isSelected ? "true" : undefined}
         className={`relative mb-1.5 rounded-xl border ${
           ok ? "border-white/8 bg-white/[0.018]" : "border-red-500/20 bg-red-500/[0.03]"
@@ -1914,6 +1922,9 @@ const WarpListView: React.FC<Props> = ({
       </div>
     );
   };
+
+  // Virtuoso itemContent identity를 고정 — 부모 상태 변경 시 보이는 행 재렌더 최소화.
+  renderBlockRowRef.current = renderBlockRow;
 
   return (
     <section ref={setScrollParent} className="p-3 space-y-1.5 overflow-y-auto h-full" aria-label="명령 블록 리스트">
@@ -2772,8 +2783,9 @@ const WarpListView: React.FC<Props> = ({
         <Virtuoso
           ref={virtuosoRef}
           data={filtered}
+          computeItemKey={(_index, b) => b.id}
           customScrollParent={scrollParent}
-          itemContent={(_index, b) => renderBlockRow(b)}
+          itemContent={itemContent}
           increaseViewportBy={400}
         />
       )}

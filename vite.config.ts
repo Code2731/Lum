@@ -21,6 +21,7 @@ export default defineConfig(async () => ({
         manualChunks: {
           "vendor-xterm": ["@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-search"],
           "vendor-markdown": ["react-markdown"],
+          "vendor-virtuoso": ["react-virtuoso"],
           "vendor-radix": [
             "@radix-ui/react-dialog",
             "@radix-ui/react-select",

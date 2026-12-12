@@ -46,6 +46,24 @@ describe("WarpListView overview states", () => {
     expect(screen.getByText("결과 검토")).toBeInTheDocument();
   });
 
+  it("빈 목록에서 블록이 추가되어도 훅 순서가 유지된다", () => {
+    const block = {
+      id: "b1",
+      command: "echo hi",
+      output: "hi",
+      exitCode: 0,
+      startedAt: now - 1000,
+      endedAt: now,
+    };
+    const { unmount } = render(<WarpListView blocks={[]} />);
+    expect(screen.getByLabelText("명령 블록 빈 상태")).toBeInTheDocument();
+    unmount();
+
+    render(<WarpListView blocks={[block]} />);
+    expect(screen.getByLabelText("명령 블록 리스트")).toBeInTheDocument();
+    expect(screen.getByText("표시 1/1")).toBeInTheDocument();
+  });
+
   it("상단 검색/필터 영역에 흐름 안내와 표시 건수를 보여준다", () => {
     render(
       <WarpListView

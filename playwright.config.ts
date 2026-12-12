@@ -45,8 +45,8 @@ export default defineConfig({
   testDir: "./e2e",
   testMatch: "**/*.spec.ts",
 
-  /* 각 테스트 타임아웃 (ms) */
-  timeout: 30_000,
+  /* 각 테스트 타임아웃 (ms) — Vite 콜드 스타트(첫 페이지 변환) 여유 */
+  timeout: 60_000,
 
   /* 기대값 타임아웃 */
   expect: {

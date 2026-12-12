@@ -48,6 +48,19 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `WarpListView` 블록 목록을 `react-virtuoso`로 전환(`customScrollParent`), 500줄 row JSX를 `renderBlockRow`로 추출.
   - `deltaOpenId` 스크롤을 `scrollToIndex`로 변경, 행 간격은 `mb-1.5`로 유지.
   - 테스트는 jsdom 한계로 `react-virtuoso`를 전체 렌더 목으로 대체.
+- **Phase 152 — M24 후속 정리·dev 의존성 감사**:
+  - 더 이상 읽지 않는 `blockRowRefs` 제거.
+  - `react-virtuoso`를 Vite `vendor-virtuoso` 청크로 분리해 메인 번들 증가 완화.
+  - `npm audit fix`로 dev 도구(vite/undici 등) 취약점 해소 — 전체 audit 0.
+- **Phase 153 — M24 런타임 정합성**:
+  - `WarpListView` 빈 상태 조기 return을 모든 훅 이후로 이동 — 빈→블록 전환 시 Rules of Hooks 위반(크래시) 수정.
+  - `filtered` useMemo, Virtuoso `computeItemKey`, delta 포커스 복원 80ms.
+  - Virtuoso `itemContent`를 stable ref로 고정해 부모 상태 변경 시 행 재렌더 최소화.
+  - 회귀 가드: 빈 목록 → 블록 추가 전환 테스트.
+- **Phase 154 — E2E 스모크 검증**:
+  - Playwright Chromium 32/32 통과.
+  - Vite 콜드 스타트 대응 테스트 타임아웃 60초.
+  - 파일 탐색기 cd 테스트를 셸 안전 인용(플랫폼별) 검증으로 갱신.
 - **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,183, `tsc`/`lint`/`fmt` 통과.
 
 ## Build & Dev Commands

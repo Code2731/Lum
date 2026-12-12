@@ -449,10 +449,14 @@ test.describe("LUM 스모크 테스트", () => {
 
     await expect.poll(async () => {
       const calls = await getInvokeCalls(page);
-      return calls.some((call) => call.cmd === "write_to_pty"
-        && typeof call.args === "object"
-        && call.args !== null
-        && (call.args as { data?: string }).data === "cd /workspace/project\r");
+      return calls.some((call) => {
+        if (call.cmd !== "write_to_pty" || typeof call.args !== "object" || call.args === null) {
+          return false;
+        }
+        // 셸 인용은 플랫폼별로 달라질 수 있으므로(안전 인용), 경로 포함 여부로 검증한다.
+        const data = (call.args as { data?: string }).data ?? "";
+        return data.startsWith("cd ") && data.includes("/workspace/project") && data.endsWith("\r");
+      });
     }, { timeout: 5_000 }).toBe(true);
 
     await emitPtyData(page, "tab-1", "\u001b]7;file://localhost/workspace/project\u0007");
