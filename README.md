@@ -111,6 +111,12 @@ E2E 실행:
 - `npm run test:e2e` : Playwright E2E (Vite 서버 자동 기동 시도)
 - `npm run test:e2e:noserver` : 서버가 이미 실행 중일 때 E2E만 실행
 
+### Security
+
+LUM treats LLM output and repository contents as untrusted. Workspace path confinement, cloud opt-in with secret redaction, per-`server/tool` MCP allowlists, SSRF-hardened backend URLs, atomic settings writes, and the removal of in-app auto-update are documented in **[SECURITY.md](./SECURITY.md)** — including the threat model, operational guidance, and known limitations.
+
+Report vulnerabilities privately via GitHub Security Advisories.
+
 ### Getting Started
 
 **Prerequisites**
@@ -304,6 +310,12 @@ LUM(Local Universal Machine)은 **실제 셸을 실행하는 터미널 에뮬레
 | **테스트 피드백 루프** | 프로젝트 테스트 러너 자동 감지 (cargo / pytest / npm / go) → 실행 → 실패 시 AI 수정 제안 → 재실행 루프. |
 | **GPU 안전 모드** | `safe` (70% VRAM) / `balanced` (80%) / `max` (90%) + 수동 슬라이더. mistralrs PagedAttention `--pa-gpu-mem-usage` 자동 연동. |
 | **shadcn/ui 토대** | Tailwind v4 + Radix primitives + `cn()` 헬퍼. Button + Dialog 컴포넌트 즉시 사용 가능; 테마 토큰을 LUM 다크 팔레트에 매핑. |
+
+### 보안
+
+LUM은 LLM 응답과 저장소 내용을 **비신뢰 입력**으로 취급합니다. 워크스페이스 경로 경계, 클라우드 전송 opt-in과 시크릿 마스킹, `server/tool` 단위 MCP 화이트리스트, SSRF 방어 URL 검증, 설정 원자 저장, 인앱 자동 업데이트 제거(수동 다운로드) 등의 불변식과 운영 가이드는 **[SECURITY.md](./SECURITY.md)**에 정리되어 있습니다.
+
+취약점은 공개 이슈 대신 GitHub Security Advisories로 비공개 신고해 주세요.
 
 ### 시작하기
 

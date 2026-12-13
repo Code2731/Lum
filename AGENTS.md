@@ -61,7 +61,28 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - Playwright Chromium 32/32 통과.
   - Vite 콜드 스타트 대응 테스트 타임아웃 60초.
   - 파일 탐색기 cd 테스트를 셸 안전 인용(플랫폼별) 검증으로 갱신.
-- **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,183, `tsc`/`lint`/`fmt` 통과.
+- **Phase 155 — 번들 분리**:
+  - `framer-motion`(125.76 kB) / `@xyflow/react`(176.47 kB)를 vendor 청크로 분리.
+  - 메인 `index` 1,236 → 933 kB, gzip 368 → 268 kB.
+- **Phase 156 — 아이콘 벤더 분리**:
+  - `lucide-react`를 `vendor-icons`(26.64 kB)로 분리.
+  - 메인 `index` 933 → 911 kB, gzip 268 → 260 kB.
+- **Phase 157 — 번들 크기 회귀 가드**:
+  - `npm run check:bundle` — 메인 `index-*.js` 1,000 kB 상한.
+  - CI `npm run build` 직후 검사.
+- **Phase 158 — React/Radix 벤더 분리**:
+  - 함수형 `manualChunks`로 `vendor-react`(192.96 kB), `vendor-radix`(104.93 kB) 등 분리.
+  - 메인 `index` 911 → 728 kB, gzip 260 → 202 kB.
+- **Phase 159 — CI MVP readiness 게이트**:
+  - `npm run mvp:readiness` (9/9 PASS)를 CI lint 직후 실행.
+  - 핵심 PTY/AI/ReAct/Recall/Healing/LoRA/MCP/라우터/Code Intel surface 회귀 방지.
+- **Phase 160 — all-targets clippy 게이트**:
+  - 테스트 코드 60 warnings 정리(std Mutex across await → tokio Mutex, struct literal, map_or/vec/borrow).
+  - CI clippy에 `--all-targets` 추가 — 테스트 코드까지 `-D warnings`.
+- **Phase 161 — 보안 문서화**:
+  - `SECURITY.md` — 위협 모델(LLM/저장소 출력 비신뢰), 경로 경계·클라우드 동의/마스킹·MCP 화이트리스트·SSRF·원자 저장·CSP·업데이터 불변식, 운영 가이드, 알려진 한계.
+  - README 영/한 섹션에서 링크.
+- **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,184, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0.
 
 ## Build & Dev Commands
 

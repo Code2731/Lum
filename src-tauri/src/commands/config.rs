@@ -705,8 +705,10 @@ mod tests {
 
     #[test]
     fn vram_utilization_safety_mode_기본값() {
-        let mut cfg = AppConfig::default();
-        cfg.safety_mode = Some("safe".into());
+        let mut cfg = AppConfig {
+            safety_mode: Some("safe".into()),
+            ..Default::default()
+        };
         assert!((cfg.vram_utilization() - 0.70).abs() < 1e-6);
         cfg.safety_mode = Some("max".into());
         assert!((cfg.vram_utilization() - 0.90).abs() < 1e-6);
@@ -716,9 +718,11 @@ mod tests {
 
     #[test]
     fn vram_utilization_override_우선() {
-        let mut cfg = AppConfig::default();
-        cfg.safety_mode = Some("safe".into());
-        cfg.vram_cap_override = Some(0.85);
+        let cfg = AppConfig {
+            safety_mode: Some("safe".into()),
+            vram_cap_override: Some(0.85),
+            ..Default::default()
+        };
         assert!((cfg.vram_utilization() - 0.85).abs() < 1e-6);
     }
 
@@ -736,8 +740,10 @@ mod tests {
     #[test]
     fn save_config은_완성된_임시파일을_원자적으로_교체하고_잔여물을_남기지_않는다() {
         with_temp_home(|| {
-            let mut config = AppConfig::default();
-            config.theme = Some("Atomic Test".to_string());
+            let config = AppConfig {
+                theme: Some("Atomic Test".to_string()),
+                ..Default::default()
+            };
             save_config(&config).expect("원자적 설정 저장");
 
             let loaded = load_config().expect("저장 직후 설정 로드");
@@ -805,10 +811,15 @@ mod tests {
 
     #[test]
     fn vram_utilization_override_clamp() {
-        let mut cfg = AppConfig::default();
-        cfg.vram_cap_override = Some(0.25); // below 0.50 → clamped to 0.50
+        let cfg = AppConfig {
+            vram_cap_override: Some(0.25), // below 0.50 → clamped to 0.50
+            ..Default::default()
+        };
         assert!((cfg.vram_utilization() - 0.50).abs() < 1e-6);
-        cfg.vram_cap_override = Some(0.99); // above 0.95 → clamped to 0.95
+        let cfg = AppConfig {
+            vram_cap_override: Some(0.99), // above 0.95 → clamped to 0.95
+            ..Default::default()
+        };
         assert!((cfg.vram_utilization() - 0.95).abs() < 1e-6);
     }
 
@@ -827,8 +838,10 @@ mod tests {
 
     #[test]
     fn xllm_url_candidates는_사용자_설정_단일값만_사용한다() {
-        let mut cfg = AppConfig::default();
-        cfg.xllm_base_url = Some("https://example.com/xllm/".to_string());
+        let cfg = AppConfig {
+            xllm_base_url: Some("https://example.com/xllm/".to_string()),
+            ..Default::default()
+        };
         assert_eq!(
             cfg.xllm_url_candidates(),
             vec!["https://example.com/xllm".to_string()]
@@ -858,8 +871,10 @@ mod tests {
 
     #[test]
     fn xllm_url_candidates는_무효_url을_무시하고_기본값으로_폴백() {
-        let mut cfg = AppConfig::default();
-        cfg.xllm_base_url = Some("file:///etc/passwd".to_string());
+        let cfg = AppConfig {
+            xllm_base_url: Some("file:///etc/passwd".to_string()),
+            ..Default::default()
+        };
         assert_eq!(
             cfg.xllm_url_candidates(),
             vec![

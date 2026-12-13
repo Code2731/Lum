@@ -393,6 +393,16 @@ pub fn parent_directory(path: String) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
+fn read_cargo_context(dir: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+    let name = content
+        .lines()
+        .find(|l| l.trim_start().starts_with("name"))
+        .and_then(|l| l.split('"').nth(1))
+        .unwrap_or("unknown");
+    Some(format!("Rust project \"{name}\""))
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
@@ -461,14 +471,4 @@ mod tests {
         assert!(out.contains("fn visible()"));
         assert!(!out.contains("leaked_secret"), "{out}");
     }
-}
-
-fn read_cargo_context(dir: &Path) -> Option<String> {
-    let content = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
-    let name = content
-        .lines()
-        .find(|l| l.trim_start().starts_with("name"))
-        .and_then(|l| l.split('"').nth(1))
-        .unwrap_or("unknown");
-    Some(format!("Rust project \"{name}\""))
 }

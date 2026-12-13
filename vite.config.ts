@@ -18,20 +18,51 @@ export default defineConfig(async () => ({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          "vendor-xterm": ["@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-search"],
-          "vendor-markdown": ["react-markdown"],
-          "vendor-virtuoso": ["react-virtuoso"],
-          "vendor-radix": [
-            "@radix-ui/react-dialog",
-            "@radix-ui/react-select",
-            "@radix-ui/react-switch",
-            "@radix-ui/react-slider",
-            "@radix-ui/react-tooltip",
-            "@radix-ui/react-label",
-            "@radix-ui/react-slot",
-            "@radix-ui/react-alert-dialog",
-          ],
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (
+            id.includes("node_modules/react/")
+            || id.includes("node_modules/react-dom/")
+            || id.includes("node_modules/scheduler/")
+          ) {
+            return "vendor-react";
+          }
+          if (id.includes("node_modules/lucide-react/")) return "vendor-icons";
+          if (id.includes("node_modules/@xterm/")) return "vendor-xterm";
+          if (id.includes("node_modules/react-virtuoso/")) return "vendor-virtuoso";
+          if (
+            id.includes("node_modules/framer-motion/")
+            || id.includes("node_modules/motion-dom/")
+            || id.includes("node_modules/motion-utils/")
+          ) {
+            return "vendor-framer";
+          }
+          if (
+            id.includes("node_modules/@xyflow/")
+            || id.includes("node_modules/zustand/")
+          ) {
+            return "vendor-flow";
+          }
+          if (id.includes("node_modules/@radix-ui/")) return "vendor-radix";
+          if (
+            id.includes("node_modules/react-markdown/")
+            || id.includes("node_modules/remark-")
+            || id.includes("node_modules/rehype-")
+            || id.includes("node_modules/unified/")
+            || id.includes("node_modules/mdast-")
+            || id.includes("node_modules/micromark")
+            || id.includes("node_modules/hast-")
+            || id.includes("node_modules/unist-")
+          ) {
+            return "vendor-markdown";
+          }
+          if (
+            id.includes("node_modules/prismjs/")
+            || id.includes("node_modules/react-simple-code-editor/")
+          ) {
+            return "vendor-editor";
+          }
+          return undefined;
         },
       },
     },

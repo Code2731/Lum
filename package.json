@@ -19,6 +19,7 @@
     "mvp:readiness:json": "node scripts/mvp-readiness.mjs --json",
     "verify:linux-bundles": "bash scripts/verify-linux-tauri-bundles.sh",
     "lint": "eslint . --max-warnings 0",
+    "check:bundle": "node scripts/check-bundle-size.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\""
   },
   "dependencies": {

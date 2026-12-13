@@ -226,7 +226,7 @@ mod tests {
             },
         ];
         let target: std::collections::HashSet<&str> = ["m1-0"].into_iter().collect();
-        entries.retain(|e| e.id.as_deref().map_or(true, |id| !target.contains(id)));
+        entries.retain(|e| e.id.as_deref().is_none_or(|id| !target.contains(id)));
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].content, "b");
     }

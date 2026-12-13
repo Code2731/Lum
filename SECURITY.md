@@ -1,0 +1,179 @@
+# 보안 정책 / Security Policy
+
+LUM은 로컬 우선(local-first) 데스크톱 애플리케이션입니다. 이 문서는 LUM이 지키는 **보안 불변식**, 사용자가 알아야 할 **운영 가이드**, 그리고 아직 해결되지 않은 **알려진 한계**를 정리합니다.
+
+- 대상 버전: `main` 브랜치 최신 + 최근 릴리스
+- 지원 플랫폼: Windows, macOS, Linux (Tauri v2 데스크톱 빌드)
+- 호스팅 서비스 없음: LUM은 사용자 기기에서만 실행되며 텔레메트리를 수집하지 않습니다.
+
+> English summary: LUM is a local-first terminal. LLM output and repository contents are treated as untrusted. File writes are confined to the workspace, cloud calls require explicit opt-in with secret redaction, MCP tools are allowlisted per `server/tool`, settings are written atomically, and the in-app updater has been removed in favor of manual GitHub release downloads. Report vulnerabilities privately via GitHub Security Advisories.
+
+---
+
+## 1. 위협 모델
+
+LUM의 신뢰 경계는 다음 전제를 따릅니다.
+
+| 대상 | 신뢰 수준 | 의미 |
+|------|-----------|------|
+| 사용자 입력(터미널 명령) | 신뢰 | 사용자가 직접 실행하는 셸 명령은 제한하지 않음 |
+| LLM 응답(로컬/클라우드) | **비신뢰** | 프롬프트 인젝션으로 임의 도구 호출을 시도할 수 있음 |
+| 저장소 파일/터미널 출력 | **비신뢰** | 악성 README·로그가 AI 컨텍스트에 섞일 수 있음 |
+| AI 백엔드 URL/모델 파일 | 사용자 설정 | 사용자가 지정하지만 스킴·주소는 검증함 |
+| MCP 서버 도구 | **비신뢰** | 승인된 서버/도구만 호출 가능 |
+
+**범위 안(in scope)**: LLM이 유발하는 파괴적 파일 변경·경로 탈출, SSRF, 클라우드 전송 시 시크릿 유출, MCP 권한 과다, 저장 파일 무결성, 터미널/마크다운 출력을 통한 IPC 남용.
+
+**범위 밖(out of scope)**: 이미 침해된 OS 계정, 물리적 접근, 사용자가 직접 승인한 위험 작업의 결과, 서드파티 모델 파일(GGUF/LoRA) 자체의 악의성.
+
+---
+
+## 2. 보안 불변식 (코드로 강제)
+
+### 2.1 파일 경로 경계
+
+AI 에이전트(ReAct)의 쓰기 도구는 `validate_safe_path`를 단일 게이트로 사용합니다 (`src-tauri/src/commands/react_agent.rs`).
+
+- `cwd`를 canonicalize한 뒤 **그 하위 경로만** 허용 (`..` 정규화 후 prefix 검사).
+- 신규 파일도 검증되도록 **부모 디렉터리만** canonicalize하고 파일명은 그대로 결합.
+- 마지막 컴포넌트가 심볼릭 링크면 거부 — 링크를 통한 외부 쓰기 차단.
+- 금지 prefix: `.git`, `node_modules`, `target`, `dist`, `build` 및 `.lum_*` 내부 데이터 경로.
+- 공용 가드(`src-tauri/src/path_guard.rs`)는 읽기 컨텍스트·MCP·SSH 등 다른 경로에도 동일한 경계를 적용합니다.
+
+RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일을 제외하고 파일당 2MB 상한을 둡니다.
+
+### 2.2 AI 실행 게이트
+
+- **Plan 모드**: 읽기/분석만 허용. 쓰기 도구와 `shell` 실행은 승인 후 Act 모드에서만 가능.
+- **리뷰 모드(review)**: 읽기 전용. 쓰기·셸·MCP 호출 차단.
+- **Act 모드**: `react_tool_whitelist`에 포함된 도구만 실행.
+- **데스크톱 제어**(스크린샷/입력): `react_desktop_tools_enabled` opt-in + Act 모드에서만 노출.
+- 모든 도구 실행은 사용자 승인 흐름을 전제로 하며, 실행 전 취소 플래그를 확인합니다.
+
+### 2.3 MCP 최소 권한
+
+- MCP 호출은 `mcp:<server>/<tool>` 단위 화이트리스트로 검사합니다.
+- `"mcp"` 단독 승인은 하위 호환용이며, 가능한 한 `mcp:server/tool` 형태를 사용하세요.
+- 활성화된 서버의 도구만 시스템 프롬프트에 나열되고 호출됩니다.
+- MCP 서버 인자·SSH 인자는 셸 인젝션을 막기 위해 검증/인용됩니다.
+
+### 2.4 클라우드 전송 동의 + 시크릿 마스킹
+
+- `cloud_consent`는 **opt-in, 기본 false**입니다. false면 Gemini 호출을 거부합니다 (`src-tauri/src/commands/config.rs`).
+- Gemini 전송 전 `redact_secrets`가 다음을 마스킹합니다 (`src-tauri/src/commands/ai.rs`):
+  - API 키 형태(`sk-...` 등)
+  - PEM 블록(`-----BEGIN ... PRIVATE KEY-----`)
+  - `Authorization: Bearer ...`
+- Healing 데이터셋 저장/내보내기/외부 분석 전에도 동일한 스크러빙을 적용합니다.
+- AI 라우팅은 Privacy Ledger(`ai_route_event`)로 백엔드별 호출을 가시화합니다.
+
+### 2.5 SSRF·URL 검증
+
+`validate_ai_base_url`이 xLLM/Ollama/skills 등 사용자 설정 URL에 적용됩니다.
+
+- `http`/`https`만 허용 (파일·gopher 등 차단).
+- 클라우드 메타데이터/와일드카드 주소 차단: `169.254.169.254`, `metadata.google.internal`, `100.100.100.200`, `fd00:ec2::254`, `0.0.0.0`.
+- loopback/LAN 서버는 허용하되, 잘못된 URL은 기본값으로 폴백합니다.
+- LAN LLM 검색은 사용자가 버튼을 눌렀을 때만 수행되며, 사설 `/24` 대역에 짧은 타임아웃으로 probe합니다.
+
+### 2.6 저장 무결성
+
+- 설정·메모리·히스토리·LoRA·RAG·세션·워크스페이스·스크립트 저장은 `src-tauri/src/fs_atomic.rs`를 사용합니다.
+- 임시 파일에 쓰고 `fsync` 후 `rename`으로 교체 — 부분 기록/손상 방지.
+- Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
+- 설정 파일 손상 시 `.bak` 백업으로 복구합니다.
+
+### 2.7 ReAct 변경 백업·되돌리기
+
+- 각 ReAct run은 `~/.lum_react_backup/`에 쓰기 직전 원본을 백업합니다.
+- `manifest.json`으로 앱 재시작 후에도 최근 run을 복원(`react_agent_undo`).
+- 변경 파일은 `Low/Medium/High` 위험도로 분류되어 사후 일괄 표시됩니다.
+- 고위험: 빌드/설정 매니페스트, `.env*`, `scripts/`, CI 디렉터리. 저위험: 테스트 파일. 그 외 Medium.
+
+### 2.8 CSP·렌더링 경계
+
+- `src-tauri/tauri.conf.json`에 프로덕션 CSP와 dev CSP를 분리했습니다.
+- AI가 생성한 UI는 `sandbox="allow-scripts"` iframe 안에서만 렌더링됩니다(`src/components/DynamicUIRenderer.tsx`).
+  - `allow-same-origin`을 주지 않아 opaque origin이 되므로 부모 DOM/스토리지 접근 불가.
+  - iframe 내부 CSP는 `connect-src 'none'`으로 네트워크 유출을 차단.
+  - 부모는 `event.source`가 해당 iframe인 메시지만 신뢰합니다.
+
+### 2.9 업데이터
+
+- 인앱 자동 설치(updater)는 서명 키가 없는 상태에서 위험하므로 **제거**했습니다.
+- `check_for_update`는 최신 버전만 확인하고, 사용자는 GitHub Releases에서 서명된 릴리스를 수동으로 내려받습니다.
+- 릴리스 바이너리는 가능한 한 코드 서명/공증을 적용하는 것을 권장합니다(플랫폼별 후속 작업).
+
+### 2.10 로컬 데이터 위치
+
+LUM은 다음 위치에만 데이터를 저장합니다(모두 사용자 홈 디렉터리).
+
+| 경로 | 내용 |
+|------|------|
+| `~/.lum_config.json` | 설정 (API 키 포함 가능) |
+| `~/.lum_session.json` | 탭/팬 세션 |
+| `~/.lum_memory.json` | 영구 메모리 |
+| `~/.lum_healing_dataset.jsonl` | 자동치유 승인/거부 기록 |
+| `~/.lum_lora_runs.json`, `~/.lum_lora_runs/` | LoRA 학습 실행 기록 |
+| `~/.lum_mcp.json` | MCP 서버 정의 |
+| `~/.lum_squads.json`, `~/.lum_squads/` | Worktree squad |
+| `~/.lum_react_backup/` | ReAct 변경 백업 |
+| `~/.lum_mistral_models/` | 로컬 GGUF/LoRA 모델 |
+
+네트워크로 전송되는 데이터는 사용자가 선택한 백엔드(로컬/LAN/클라우드)에만 한정됩니다.
+
+---
+
+## 3. 운영 가이드
+
+1. **클라우드 동의는 필요할 때만 켜세요.** `cloud_consent`가 꺼져 있으면 Gemini 호출이 거부됩니다.
+2. **AI 서버는 loopback/LAN을 우선**하고, 원격 URL은 신뢰하는 호스트만 입력하세요.
+3. **MCP는 `mcp:server/tool` 단위로 승인**하고, 사용하지 않는 서버는 비활성화하세요.
+4. **ReAct 실행 후 변경 파일과 위험도를 확인**하고, 필요하면 "변경 되돌리기"를 사용하세요.
+5. **모델 파일은 신뢰할 수 있는 출처에서만** 받으세요. GGUF/LoRA 로더는 서드파티 코드입니다.
+6. **API 키가 포함된 `~/.lum_config.json`의 파일 권한**을 확인하세요. Unix에서는 `chmod 600`을 권장합니다.
+7. **데스크톱 제어 도구는 기본 비활성**입니다. 필요한 경우에만 켜고, 화면에 민감 정보가 없는 상태에서 사용하세요.
+8. **업데이트는 GitHub Releases에서 수동 다운로드**하고, 체크섬/서명을 확인하세요.
+
+---
+
+## 4. 취약점 신고
+
+- 공개 이슈 대신 **GitHub Security Advisories**(비공개)로 신고해 주세요.
+- 포함할 정보: LUM 버전/커밋, OS, 재현 절차, 영향 범위, 가능하면 PoC.
+- 확인까지 영업일 기준 7일, 수정 일정은 심각도에 따라 협의합니다.
+- 공개는 수정 릴리스 이후 협의된 시점에 진행합니다.
+
+---
+
+## 5. 알려진 한계 (Known Limitations)
+
+| 항목 | 설명 | 후속 방향 |
+|------|------|-----------|
+| `shell` 도구 | 승인 후에는 임의 명령 실행이 가능(도구 단위 화이트리스트이며 명령 단위가 아님) | 명령 정책/샌드박스 옵션 검토 |
+| 동적 UI CDN | 샌드박스 iframe이 React UMD/Tailwind를 unpkg/CDN에서 로드 — 공급망 의존 | 로컬 번들 자산으로 교체 |
+| 프롬프트 인젝션 | 완전 차단 불가 — 경로/도구/전송 게이트로 피해 최소화 | 도구별 세분화·정책 강화 |
+| GGUF/LoRA 파서 | mistralrs 등 서드파티 로더의 메모리 안전성에 의존 | 업스트림 추적 및 샌드박스 검토 |
+| 코드 서명 | 플랫폼별 서명/공증이 아직 릴리스 파이프라인에 없음 | Windows/macOS 서명 자동화 |
+| 음성 훅 | `LUM_VOICE_*` 환경변수/스크립트가 로컬 명령을 실행 | 훅 서명/경로 검증 강화 |
+| LAN 검색 | 사설 `/24` 대역에 probe를 보냄(사용자 트리거) | 범위/포트 설정 옵션 |
+
+---
+
+## 6. 회귀 가드
+
+보안 불변식은 테스트로 고정되어 있습니다. 변경 시 다음을 반드시 통과해야 합니다.
+
+```bash
+cd src-tauri
+cargo test --no-default-features
+cargo clippy --no-default-features --all-targets -- -D warnings
+```
+
+주요 가드:
+- `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크
+- `validate_ai_base_url_*` — 스킴/메타데이터 차단
+- `redact_secrets_*` — API 키/PEM/Bearer 마스킹
+- `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
+- `save_config_*` — 원자 저장/백업 복구
+- `react_agent_undo_*` — 백업/복원 정합성

@@ -1009,11 +1009,12 @@ mod tests {
     }
 
     fn auto_cfg() -> crate::commands::config::AppConfig {
-        let mut c = crate::commands::config::AppConfig::default();
-        c.auto_lora_enabled = Some(true);
-        c.auto_lora_threshold = Some(25);
-        c.auto_lora_base_model = Some("Qwen/X".into());
-        c
+        crate::commands::config::AppConfig {
+            auto_lora_enabled: Some(true),
+            auto_lora_threshold: Some(25),
+            auto_lora_base_model: Some("Qwen/X".into()),
+            ..Default::default()
+        }
     }
 
     #[test]

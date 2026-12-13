@@ -28,8 +28,14 @@ jobs:
       - name: Lint Frontend
         run: npm run lint
 
+      - name: MVP Readiness Check
+        run: npm run mvp:readiness
+
       - name: Build Frontend
         run: npm run build
+
+      - name: Check Bundle Size
+        run: npm run check:bundle
 
       # 2. Setup Rust & Test Backend
       - name: Setup Rust
@@ -54,8 +60,8 @@ jobs:
           workspaces: src-tauri
 
       - name: Backend Check & Clippy
-        # clippy 경고를 에러로 승격 — 정적 검증을 실제 품질 게이트로 사용.
-        run: cd src-tauri && cargo check --no-default-features && cargo clippy --no-default-features -- -D warnings
+        # clippy 경고를 에러로 승격 — 테스트 코드(--all-targets)까지 정적 검증.
+        run: cd src-tauri && cargo check --no-default-features && cargo clippy --no-default-features --all-targets -- -D warnings
 
       - name: Run Backend Tests
         run: cd src-tauri && cargo test

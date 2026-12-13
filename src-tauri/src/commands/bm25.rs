@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn bm25_exact_identifier_match() {
-        let docs = vec![
+        let docs = [
             "fn parse_url(input: &str) -> Option<Url> { ... }",
             "fn validate_token(tok: &str) -> bool { ... }",
             "struct Config { host: String, port: u16 }",
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn bm25_empty_query() {
-        let docs = vec!["fn foo() {}", "fn bar() {}"];
+        let docs = ["fn foo() {}", "fn bar() {}"];
         let idx = Bm25Index::build(docs.iter().copied());
         assert!(idx.search("", 5).is_empty());
         assert!(idx.search("  ", 5).is_empty());

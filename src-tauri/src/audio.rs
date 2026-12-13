@@ -1509,7 +1509,7 @@ mod tests {
 
     // voice_state + 환경변수(LUM_VOICE_*)는 글로벌 — 병렬 시 race.
     // 모든 audio 테스트를 직렬화.
-    static AUDIO_TEST_LOCK: Mutex<()> = Mutex::new(());
+    static AUDIO_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn reset_state() {
         if let Ok(mut s) = voice_state_lock().lock() {
@@ -1544,9 +1544,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn native_capture_wav는_단일채널_16비트로_저장된다() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn native_capture_wav는_단일채널_16비트로_저장된다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         let (_tmp_home, old_home) = with_temp_home("native_wav");
         let capture = CapturedVoiceSamples {
             samples: vec![-1.0, 0.0, 1.0],
@@ -1564,9 +1564,9 @@ mod tests {
         restore_home(old_home);
     }
 
-    #[test]
-    fn native_capture는_48khz를_16khz로_다운샘플한다() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn native_capture는_48khz를_16khz로_다운샘플한다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         let target = Arc::new(Mutex::new(NativeSampleBuffer {
             samples: Vec::with_capacity(160),
             phase: 0.0,
@@ -1582,9 +1582,9 @@ mod tests {
         assert!(!buffer.truncated);
     }
 
-    #[test]
-    fn native_vad는_발화후_800ms_무음에서만_자동종료한다() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn native_vad는_발화후_800ms_무음에서만_자동종료한다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         std::env::remove_var("LUM_VOICE_VAD_SILENCE_MS");
         std::env::remove_var("LUM_VOICE_VAD_THRESHOLD");
         let mut buffer = NativeSampleBuffer {
@@ -1605,9 +1605,9 @@ mod tests {
         assert!(buffer.auto_stop);
     }
 
-    #[test]
-    fn native_vad는_임계값_이상_발화면_무음카운터를_초기화한다() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn native_vad는_임계값_이상_발화면_무음카운터를_초기화한다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         let mut buffer = NativeSampleBuffer {
             samples: Vec::new(),
             phase: 0.0,
@@ -1623,9 +1623,9 @@ mod tests {
         assert!(!buffer.auto_stop);
     }
 
-    #[test]
-    fn whisper_모델_lazy_download_기본값과_옵트아웃을_해석한다() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn whisper_모델_lazy_download_기본값과_옵트아웃을_해석한다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         std::env::remove_var("LUM_WHISPER_MODEL_DOWNLOAD_URL");
         std::env::remove_var("LUM_WHISPER_AUTO_DOWNLOAD");
         assert_eq!(
@@ -1656,18 +1656,18 @@ mod tests {
         std::env::remove_var("LUM_WHISPER_AUTO_DOWNLOAD");
     }
 
-    #[test]
-    fn whisper_모델_lazy_download_임시파일은_원본을_덮어쓰지_않는다() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn whisper_모델_lazy_download_임시파일은_원본을_덮어쓰지_않는다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         let model = PathBuf::from("/tmp/ggml-base.bin");
         let temp = native_model_download_temp_path(&model);
         assert_ne!(temp, model);
         assert!(temp.to_string_lossy().contains("ggml-base.bin.part-"));
     }
 
-    #[test]
-    fn native_whisper_기본경로는_lum_whisper_아래다() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn native_whisper_기본경로는_lum_whisper_아래다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         let (_tmp_home, old_home) = with_temp_home("native_paths");
         assert!(default_whisper_cli_path().ends_with(if cfg!(windows) {
             "whisper-cli.exe"
@@ -1678,9 +1678,9 @@ mod tests {
         restore_home(old_home);
     }
 
-    #[test]
-    fn whisper_언어는_한국어_기본값과_환경변수_재정의를_지원한다() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn whisper_언어는_한국어_기본값과_환경변수_재정의를_지원한다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         std::env::remove_var("LUM_WHISPER_LANGUAGE");
         assert_eq!(whisper_language(), "ko");
 
@@ -1693,7 +1693,7 @@ mod tests {
 
     #[tokio::test]
     async fn native_전사실패에도_녹음_wav는_삭제된다() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         let (_tmp_home, old_home) = with_temp_home("native_cleanup");
         std::env::remove_var("LUM_WHISPER_MODEL");
         std::env::remove_var("LUM_WHISPER_CPP_CMD");
@@ -1715,7 +1715,7 @@ mod tests {
 
     #[tokio::test]
     async fn double_start_거부() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         // 상태 머신만 검증한다. CI/개발 장비의 실제 마이크 권한에는 의존하지 않는다.
         std::env::set_var(
@@ -1736,7 +1736,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_without_start_거부() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         let r = stop_voice_recording_inner().await;
         assert!(
@@ -1745,9 +1745,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn voice_recording_status_상태_반영() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn voice_recording_status_상태_반영() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         assert_eq!(voice_recording_status().ok(), Some(false));
         if let Ok(mut s) = voice_state_lock().lock() {
@@ -1766,9 +1766,9 @@ mod tests {
         reset_state();
     }
 
-    #[test]
-    fn read_transcript_file_정상_반환_후_삭제() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn read_transcript_file_정상_반환_후_삭제() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         let base = std::env::temp_dir().join(format!(
             "lum_voice_test_{}_{}",
             std::process::id(),
@@ -1783,9 +1783,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    #[test]
-    fn read_partial_transcript_file_정상_반환_후_파일_유지() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn read_partial_transcript_file_정상_반환_후_파일_유지() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         let base = std::env::temp_dir().join(format!(
             "lum_voice_partial_test_{}_{}",
             std::process::id(),
@@ -1804,9 +1804,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    #[test]
-    fn read_transcript_file_빈파일은_삭제하지_않음() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn read_transcript_file_빈파일은_삭제하지_않음() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         let base = std::env::temp_dir().join(format!(
             "lum_voice_test_empty_{}_{}",
             std::process::id(),
@@ -1824,7 +1824,7 @@ mod tests {
 
     #[tokio::test]
     async fn stale_transcript_파일은_시작시각_이전이면_무시() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         std::env::set_var("LUM_VOICE_STOP_CMD", "exit 0");
 
@@ -1865,9 +1865,9 @@ mod tests {
         reset_state();
     }
 
-    #[test]
-    fn parse_voice_timeout_ms_기본값_및_잘못된_값_보완() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn parse_voice_timeout_ms_기본값_및_잘못된_값_보완() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         std::env::remove_var("LUM_VOICE_START_CMD_TIMEOUT_MS");
         assert_eq!(
             parse_voice_timeout_ms("LUM_VOICE_START_CMD_TIMEOUT_MS", 9_000),
@@ -1896,7 +1896,7 @@ mod tests {
 
     #[tokio::test]
     async fn start_hook_실패_시_상태_복구() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         std::env::set_var("LUM_VOICE_START_CMD", "exit 1");
 
@@ -1913,7 +1913,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_cmd_빈출력_시_파일_폴백() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         std::env::set_var("LUM_VOICE_STOP_CMD", "exit 0");
 
@@ -1950,7 +1950,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_cmd_실패해도_파일_폴백_가능() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         std::env::set_var("LUM_VOICE_STOP_CMD", "exit 1");
 
@@ -1987,7 +1987,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_transcript_missing_코드_반환() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         std::env::remove_var("LUM_VOICE_STOP_CMD");
         let path = transcript_file_path();
@@ -2008,9 +2008,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn resolve_voice_hook_env_우선() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn resolve_voice_hook_env_우선() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         std::env::set_var("LUM_VOICE_START_CMD", "echo from_env");
         let hook = resolve_voice_hook("LUM_VOICE_START_CMD", "start");
         match hook {
@@ -2020,9 +2020,9 @@ mod tests {
         std::env::remove_var("LUM_VOICE_START_CMD");
     }
 
-    #[test]
-    fn resolve_voice_hook_기본_script_탐지() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn resolve_voice_hook_기본_script_탐지() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
         std::env::remove_var("LUM_VOICE_START_CMD");
         let (_tmp_home, old_home) = with_temp_home("hook_script_detect");
 
@@ -2044,7 +2044,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_default_script_출력_반환() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         std::env::remove_var("LUM_VOICE_STOP_CMD");
         let (_tmp_home, old_home) = with_temp_home("stop_default_script");
@@ -2075,7 +2075,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_hook_실패_및_폴백없음이면_녹음상태_복구() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         std::env::set_var("LUM_VOICE_STOP_CMD", "exit 1");
 
@@ -2097,7 +2097,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_hook_성공_하지만_transcript_없으면_녹음종료_유지() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         std::env::set_var("LUM_VOICE_STOP_CMD", "exit 0");
 
@@ -2125,7 +2125,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_지연_전사파일_대기_후_반환() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         std::env::remove_var("LUM_VOICE_STOP_CMD");
         std::env::set_var("LUM_VOICE_TRANSCRIPT_WAIT_MS", "1200");
@@ -2156,7 +2156,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_전환중_start_요청은_차단() {
-        let _g = AUDIO_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = AUDIO_TEST_LOCK.lock().await;
         reset_state();
         let slow_cmd = if cfg!(windows) {
             "ping -n 2 127.0.0.1 >NUL"

@@ -4340,7 +4340,7 @@ mod tests {
         assert!(ReactRunGuard::acquire().is_ok());
     }
     use std::sync::Mutex;
-    static CANCEL_FLAG_TEST_LOCK: Mutex<()> = Mutex::new(());
+    static CANCEL_FLAG_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[test]
     fn parse_thought_기본() {
@@ -4551,9 +4551,7 @@ mod tests {
 
     #[tokio::test]
     async fn await_with_cancel_이미_취소면_none() {
-        let _g = CANCEL_FLAG_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _g = CANCEL_FLAG_TEST_LOCK.lock().await;
         cancel_flag().store(true, Ordering::Relaxed);
         let out = await_with_cancel(async { 42usize }).await;
         assert!(out.is_none());
@@ -4563,9 +4561,7 @@ mod tests {
     #[tokio::test]
     async fn await_with_cancel_대기중_취소되면_none() {
         use tokio::time::{sleep, Duration, Instant};
-        let _g = CANCEL_FLAG_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _g = CANCEL_FLAG_TEST_LOCK.lock().await;
 
         cancel_flag().store(false, Ordering::Relaxed);
         tokio::spawn(async {
@@ -4588,9 +4584,7 @@ mod tests {
     #[tokio::test]
     async fn run_async_tool_with_cancel_대기중_취소되면_취소문구() {
         use tokio::time::{sleep, Duration};
-        let _g = CANCEL_FLAG_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _g = CANCEL_FLAG_TEST_LOCK.lock().await;
         cancel_flag().store(false, Ordering::Relaxed);
         tokio::spawn(async {
             sleep(Duration::from_millis(25)).await;
@@ -4826,11 +4820,11 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     // DesktopToolMock은 글로벌 상태라 병렬 테스트에서 서로 consume race가 생길 수 있음.
     // 데스크톱 도구 테스트는 직렬 lock으로 고정.
-    static DESKTOP_TEST_LOCK: Mutex<()> = Mutex::new(());
+    static DESKTOP_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[tokio::test]
     async fn desktop_tools_토글_off면_호출_거부() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         for tool in [
             "screenshot",
             "mouse",
@@ -4857,7 +4851,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_토글_on_호출_성공() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         set_desktop_tool_mock(DesktopToolMock {
             screenshot: Some(Ok("A".repeat(TOOL_OUTPUT_LIMIT + 30))),
             mouse: Some(Ok(())),
@@ -4909,7 +4903,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_scroll_파라미터_누락시_에러() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         let missing_amount =
             run_desktop_tool("scroll", &serde_json::json!({"x": 10, "y": 20}), true).await;
         assert!(
@@ -4927,7 +4921,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_scroll_0은_거부() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         let zero = run_desktop_tool(
             "scroll",
             &serde_json::json!({"x": 10, "y": 20, "amount": 0}),
@@ -4942,7 +4936,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_mouse_파라미터_누락시_에러() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         let missing_x =
             run_desktop_tool("mouse", &serde_json::json!({"y": 20, "click": true}), true).await;
         assert!(
@@ -4960,7 +4954,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_mouse_click_기본값_false() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         set_desktop_tool_mock(DesktopToolMock {
             mouse: Some(Ok(())),
             ..Default::default()
@@ -4975,7 +4969,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_click_button_허용값_검증() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         let out = run_desktop_tool(
             "click",
             &serde_json::json!({"x": 10, "y": 20, "button": "double"}),
@@ -4990,7 +4984,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_click_button_기본값_left() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         set_desktop_tool_mock(DesktopToolMock {
             click: Some(Ok(())),
             ..Default::default()
@@ -5005,7 +4999,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_key_combo_파라미터_누락시_에러() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         let missing_modifier =
             run_desktop_tool("key_combo", &serde_json::json!({"key": "k"}), true).await;
         assert!(
@@ -5023,7 +5017,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_key_combo_허용되지_않는_modifier_거부() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         set_desktop_tool_mock(DesktopToolMock {
             key_combo: Some(Err("Unknown modifier: 'hyper'".into())),
             ..Default::default()
@@ -5043,7 +5037,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_mouse_좌표_범위_검증() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         let over_x = run_desktop_tool(
             "mouse",
             &serde_json::json!({"x": i64::from(i32::MAX) + 1, "y": 0, "click": false}),
@@ -5069,7 +5063,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_click_좌표_범위_검증() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         let over_x = run_desktop_tool(
             "click",
             &serde_json::json!({"x": i64::from(i32::MAX) + 1, "y": 20, "button": "left"}),
@@ -5095,7 +5089,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn desktop_tools_scroll_amount_범위_검증() {
-        let _g = DESKTOP_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = DESKTOP_TEST_LOCK.lock().await;
         let over_amount = run_desktop_tool(
             "scroll",
             &serde_json::json!({"x": 10, "y": 20, "amount": i64::from(i32::MAX) + 1}),
@@ -5110,11 +5104,11 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     // HealingToolMock도 글로벌 state — 3개 테스트가 mock을 공유해 병렬 실행 시 race.
     // Phase 137-B 테스트 추가로 스케줄링이 변하며 race가 더 자주 표면화됨 → 직렬 lock.
-    static HEALING_TEST_LOCK: Mutex<()> = Mutex::new(());
+    static HEALING_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[tokio::test]
     async fn query_healing_결과_요약_성공() {
-        let _g = HEALING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = HEALING_TEST_LOCK.lock().await;
         set_healing_tool_mock(HealingToolMock {
             recall_result: Some(Ok(vec![crate::commands::recall::RecallEntry {
                 id: "healing:1".into(),
@@ -5136,9 +5130,9 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
         clear_healing_tool_mock();
     }
 
-    #[test]
-    fn analyze_failure_reasons_top5_요약() {
-        let _g = HEALING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn analyze_failure_reasons_top5_요약() {
+        let _g = HEALING_TEST_LOCK.lock().await;
         let records = vec![
             crate::commands::healing_dataset::HealingRecord {
                 ts_ms: 10,
@@ -5188,9 +5182,9 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
         clear_healing_tool_mock();
     }
 
-    #[test]
-    fn analyze_failure_reasons_빈_데이터() {
-        let _g = HEALING_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[tokio::test]
+    async fn analyze_failure_reasons_빈_데이터() {
+        let _g = HEALING_TEST_LOCK.lock().await;
         set_healing_tool_mock(HealingToolMock {
             recall_result: None,
             records_result: Some(Ok(Vec::new())),
@@ -5203,11 +5197,11 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
     // ─── Phase 137-B: query_codebase 회귀 가드 ──────────────────────────────
     // CODEBASE_TOOL_MOCK은 글로벌 state라 멀티스레드 테스트에서 mock이 서로 소비됨 →
     // CODEBASE_TEST_LOCK으로 직렬화. 다른 단위 테스트는 mock 안 쓰므로 영향 없음.
-    static CODEBASE_TEST_LOCK: Mutex<()> = Mutex::new(());
+    static CODEBASE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[tokio::test]
     async fn phase137b_query_codebase_도구_등록_및_결과_요약() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         // 시스템 프롬프트에 query_codebase 항목이 노출되는지 + LLM이 호출했을 때
         // run_tool match → run_query_codebase_tool로 라우팅되어 결과를 요약 반환하는지.
         let prompt = build_system_prompt(&[], &[], true, true, true, true);
@@ -5238,7 +5232,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn phase137b_query_codebase_결과_truncation() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         // 도구 결과는 TOOL_OUTPUT_LIMIT(4000자) 초과 시 잘려야 함 — LLM 컨텍스트 보호.
         set_codebase_tool_mock(CodebaseToolMock {
             search_result: Some(Ok(vec![crate::commands::rag::SearchResult {
@@ -5258,7 +5252,7 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn phase137b_query_codebase_빈_인덱스_안내() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         // 인덱스 미생성/비어있는 경우 — 사용자에게 색인 실행을 안내.
         set_codebase_tool_mock(CodebaseToolMock {
             search_result: Some(Ok(Vec::new())),
@@ -5271,14 +5265,14 @@ ACTION: mcp({"server": "playwright", "tool": "screenshot", "arguments": {"url": 
 
     #[tokio::test]
     async fn phase137b_query_codebase_query_누락_거부() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let out = run_query_codebase_tool(&serde_json::json!({})).await;
         assert!(out.contains("query 파라미터"), "{out}");
     }
 
     #[tokio::test]
     async fn phase143_query_graph_도구_심볼요약() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let td = TempDir::new("query-graph-1");
         let repo = td.path().join("sample.rs");
         std::fs::write(
@@ -5339,11 +5333,11 @@ fn main() {
 
     #[tokio::test]
     async fn phase143_query_graph_도구_심볼정의_중복_병합() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let td = TempDir::new("query-graph-dupfns");
 
-        std::fs::write(&td.path().join("a.rs"), "fn shared()\n{}\nfn caller() {}\n").unwrap();
-        std::fs::write(&td.path().join("b.rs"), "fn shared()\n{}\nfn other() {}\n").unwrap();
+        std::fs::write(td.path().join("a.rs"), "fn shared()\n{}\nfn caller() {}\n").unwrap();
+        std::fs::write(td.path().join("b.rs"), "fn shared()\n{}\nfn other() {}\n").unwrap();
 
         set_codebase_tool_mock(CodebaseToolMock {
             search_result: Some(Ok(vec![
@@ -5376,7 +5370,7 @@ fn main() {
 
     #[tokio::test]
     async fn phase143_query_graph_도구_모듈요약_중복_정규화() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let td = TempDir::new("query-graph-module-summary");
         let repo = td.path().join("service.rs");
         std::fs::write(
@@ -5429,7 +5423,7 @@ use crate::db::query;
 
     #[tokio::test]
     async fn phase143_query_graph_도구_심볼없음_컨텍스트_포함() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let td = TempDir::new("query-graph-no-symbol");
         let repo = td.path().join("legacy.rs");
         std::fs::write(
@@ -5461,7 +5455,7 @@ fn legacy_format() {}
 
     #[tokio::test]
     async fn phase143_query_graph_도구_모듈점수_정렬() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let td = TempDir::new("query-graph-module-score");
 
         set_codebase_tool_mock(CodebaseToolMock {
@@ -5502,7 +5496,7 @@ fn legacy_format() {}
 
     #[tokio::test]
     async fn phase143_query_graph_모듈연결_요약() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let td = TempDir::new("query-graph-module-links");
         std::fs::write(
             td.path().join("service.rs"),
@@ -5559,7 +5553,7 @@ fn main_api() { service_api(); }
 
     #[tokio::test]
     async fn phase143_query_graph_모듈연결_mermaid_다이어그램() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let td = TempDir::new("query-graph-module-links-mermaid");
         std::fs::write(
             td.path().join("service.rs"),
@@ -5628,7 +5622,7 @@ fn service_api() {
 
     #[tokio::test]
     async fn phase143_query_graph_모듈연결_없음() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let td = TempDir::new("query-graph-module-links-empty");
         std::fs::write(
             td.path().join("util.rs"),
@@ -5693,7 +5687,7 @@ fn parse() {
 
     #[tokio::test]
     async fn phase143_query_graph_모듈연결_상대경로_도구결과() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let td = TempDir::new("query-graph-module-links-relative");
         std::fs::write(
             td.path().join("api.js"),
@@ -5803,9 +5797,9 @@ fn sample() {}
 
     #[tokio::test]
     async fn phase143_query_graph_도구_경로_변형_컨텍스트_중복_제거() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let td = TempDir::new("query-graph-dup-file");
-        std::fs::write(&td.path().join("sample.rs"), "fn sample() {}\n").unwrap();
+        std::fs::write(td.path().join("sample.rs"), "fn sample() {}\n").unwrap();
 
         set_codebase_tool_mock(CodebaseToolMock {
             search_result: Some(Ok(vec![
@@ -5878,7 +5872,7 @@ fn sample() {}
 
     #[tokio::test]
     async fn phase143_query_graph_도구_심볼없음_폴백() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         set_codebase_tool_mock(CodebaseToolMock {
             search_result: Some(Ok(vec![crate::commands::rag::SearchResult {
                 content: "[sample.rs]\nfn old_format_chunk() {}".to_string(),
@@ -5893,7 +5887,7 @@ fn sample() {}
 
     #[tokio::test]
     async fn phase143_query_graph_도구_query_파라미터_필수() {
-        let _g = CODEBASE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = CODEBASE_TEST_LOCK.lock().await;
         let out = run_query_graph_tool(&serde_json::json!({}), "/tmp").await;
         assert!(
             out.contains("query_graph는 query 파라미터가 필요합니다"),
