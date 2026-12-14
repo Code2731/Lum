@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "릴리스 태그 (예: v0.3.1)"
+        description: "릴리스 태그 (예: v0.4.1)"
         required: true
-        default: "v0.3.1"
+        default: "v0.4.1"
   push:
     tags:
       - 'v*'
@@ -63,12 +63,14 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Verify version matches release tag
+        shell: bash
+        run: node scripts/check-version.mjs --tag "$RELEASE_TAG"
+
       - name: Build and release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ env.RELEASE_TAG }}
           releaseName: 'LUM ${{ env.RELEASE_TAG }}'
@@ -97,9 +99,45 @@ jobs:
             > 코드 서명이 없으므로 macOS는 `우클릭 → 열기`, Windows는 `추가 정보 → 실행`으로 설치하세요.
 
             ### 주요 변경사항
-            이 릴리즈의 변경사항은 [CHANGELOG](https://github.com/Code2731/Lum/commits/main)를 참고하세요.
+            이 릴리즈의 변경사항은 [커밋 기록](https://github.com/Code2731/Lum/commits/main)을 참고하세요.
+
+            ### 무결성 검증
+            모든 설치 파일의 SHA-256 체크섬은 같은 릴리즈의 `SHA256SUMS.txt`에서 확인할 수 있습니다.
+
+              ```bash
+              sha256sum -c SHA256SUMS.txt
+              ```
+
+            이 릴리즈는 OS 코드 서명이 적용되지 않았습니다. 다운로드 후 체크섬을 확인하세요.
           # 태그 푸시 또는 수동 실행 시 즉시 공개 릴리즈로 생성.
           # 수동 실행의 경우, 입력한 태그와 동일한 이름으로 배포 아티팩트가 생성됩니다.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+  checksums:
+    # 모든 플랫폼 빌드가 릴리스에 업로드된 뒤 SHA-256 체크섬을 생성한다.
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name || github.ref_name }}
+    steps:
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir dist --clobber
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | sort | xargs -r sha256sum > ../SHA256SUMS.txt
+          cat ../SHA256SUMS.txt
+
+      - name: Upload checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$RELEASE_TAG" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber

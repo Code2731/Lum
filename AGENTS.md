@@ -82,6 +82,12 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 161 — 보안 문서화**:
   - `SECURITY.md` — 위협 모델(LLM/저장소 출력 비신뢰), 경로 경계·클라우드 동의/마스킹·MCP 화이트리스트·SSRF·원자 저장·CSP·업데이터 불변식, 운영 가이드, 알려진 한계.
   - README 영/한 섹션에서 링크.
+- **Phase 162 — 릴리스 준비 정합성**:
+  - 루트 `LICENSE`(MIT) + `package.json` `license` 필드 추가 — README 배지와 실제 파일 일치.
+  - `scripts/check-version.mjs` — `package.json`/`tauri.conf.json`/`Cargo.toml` 버전 3중 검사 + `--tag vX.Y.Z` 일치 검사. CI와 릴리스 워크플로에 연결.
+  - 릴리스 워크플로: 기본 태그 v0.4.1 갱신, 제거된 인앱 업데이터 서명 환경변수 정리, 태그/버전 사전 검증.
+  - 릴리스 후 `SHA256SUMS.txt` 자동 생성·업로드 잡 추가. 설치 파일 무결성 검증 가능.
+  - CI: `npm ci` 고정 설치 + 프로덕션 의존성 `npm audit --audit-level=high` 게이트.
 - **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,184, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0.
 
 ## Build & Dev Commands

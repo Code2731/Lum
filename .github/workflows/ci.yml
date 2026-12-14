@@ -20,13 +20,20 @@ jobs:
           cache: 'npm'
 
       - name: Install Frontend Dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Dependency Audit
+        # 프로덕션 의존성의 high/critical 취약점을 CI 게이트로 승격.
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Run Frontend Tests (Vitest)
         run: npm test
 
       - name: Lint Frontend
         run: npm run lint
+
+      - name: Version Consistency
+        run: npm run check:version
 
       - name: MVP Readiness Check
         run: npm run mvp:readiness

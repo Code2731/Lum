@@ -2,6 +2,7 @@
   "name": "tauri-app",
   "private": true,
   "version": "0.4.1",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -20,6 +21,7 @@
     "verify:linux-bundles": "bash scripts/verify-linux-tauri-bundles.sh",
     "lint": "eslint . --max-warnings 0",
     "check:bundle": "node scripts/check-bundle-size.mjs",
+    "check:version": "node scripts/check-version.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\""
   },
   "dependencies": {

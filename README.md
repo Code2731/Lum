@@ -104,7 +104,7 @@ write_to_pty ──► SyncSender ──► Writer thread ──► PTY master �
 - **Frontend** — React 19, TypeScript, Tailwind CSS v4, shadcn/ui (Radix + cva), xterm.js, react-resizable-panels, react-virtuoso
 - **AI engines** — mistral.rs 0.8.1 embedded GGUF (in-process, CUDA, hot-swap, real-time streaming) + Gemini API (cloud fallback)
 - **Agent ecosystem** — `lum-mcp-server` (Rust native stdio MCP, 7 tools — usable from external MCP clients such as Claude Desktop, CrewAI, or any custom agent)
-- **Testing** — Vitest (TS 131 tests), Playwright (E2E smoke), `cargo test` (Rust 125+ tests)
+- **Testing** — Vitest (2,000+ unit/integration tests), Playwright (32 E2E smoke tests), `cargo test` (480+ Rust tests)
 
 E2E 실행:
 - `npm run test` : 프론트엔드 유닛·통합 테스트
