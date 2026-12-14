@@ -93,10 +93,9 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 ### 2.8 CSP·렌더링 경계
 
 - `src-tauri/tauri.conf.json`에 프로덕션 CSP와 dev CSP를 분리했습니다.
-- AI가 생성한 UI는 `sandbox="allow-scripts"` iframe 안에서만 렌더링됩니다(`src/components/DynamicUIRenderer.tsx`).
-  - `allow-same-origin`을 주지 않아 opaque origin이 되므로 부모 DOM/스토리지 접근 불가.
-  - iframe 내부 CSP는 `connect-src 'none'`으로 네트워크 유출을 차단.
-  - 부모는 `event.source`가 해당 iframe인 메시지만 신뢰합니다.
+- 프로덕션 CSP는 스크립트/스타일을 `'self'`로 제한하고 외부 CDN origin을 허용하지 않습니다. dev CSP는 Vite HMR용 loopback 연결만 추가로 허용합니다.
+- 미사용·고장난 동적 UI 샌드박스 컴포넌트(`DynamicUIRenderer`)와 `@babel/standalone` 의존을 제거해 원격 스크립트 실행 경로를 없앴습니다.
+- `src/securityConfig.test.ts`가 CSP의 IPC 허용과 외부 스크립트/스타일 origin 금지를 회귀 검증합니다.
 
 ### 2.9 업데이터
 
@@ -153,7 +152,6 @@ LUM은 다음 위치에만 데이터를 저장합니다(모두 사용자 홈 디
 | 항목 | 설명 | 후속 방향 |
 |------|------|-----------|
 | `shell` 도구 | 승인 후에는 임의 명령 실행이 가능(도구 단위 화이트리스트이며 명령 단위가 아님) | 명령 정책/샌드박스 옵션 검토 |
-| 동적 UI CDN | 샌드박스 iframe이 React UMD/Tailwind를 unpkg/CDN에서 로드 — 공급망 의존 | 로컬 번들 자산으로 교체 |
 | 프롬프트 인젝션 | 완전 차단 불가 — 경로/도구/전송 게이트로 피해 최소화 | 도구별 세분화·정책 강화 |
 | GGUF/LoRA 파서 | mistralrs 등 서드파티 로더의 메모리 안전성에 의존 | 업스트림 추적 및 샌드박스 검토 |
 | 코드 서명 | 설치 파일이 OS 코드 서명/공증되지 않음(체크섬 `SHA256SUMS.txt`는 제공) | Windows/macOS 서명 자동화 |
@@ -179,3 +177,4 @@ cargo clippy --no-default-features --all-targets -- -D warnings
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
 - `save_config_*` — 원자 저장/백업 복구
 - `react_agent_undo_*` — 백업/복원 정합성
+- `src/securityConfig.test.ts` — CSP IPC 허용 + 외부 스크립트/스타일 origin 금지

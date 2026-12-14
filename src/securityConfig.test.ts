@@ -25,4 +25,19 @@ describe("tauri security config", () => {
     expect(security.devCsp).toBeTruthy();
     expect(security.devCsp["connect-src"]).toContain("ws://");
   });
+
+  it("프로덕션 CSP가 외부 스크립트/스타일 origin을 허용하지 않는다", () => {
+    const csp = loadTauriConfig().app.security.csp;
+    expect(csp["default-src"]).not.toMatch(/https?:\/\//);
+    expect(csp["script-src"]).toBeTruthy();
+    expect(csp["script-src"]).not.toMatch(/https?:\/\//);
+    expect(csp["style-src"]).toBeTruthy();
+    expect(csp["style-src"]).not.toMatch(/https?:\/\//);
+  });
+
+  it("개발 CSP도 외부 CDN 스크립트/스타일을 허용하지 않는다", () => {
+    const devCsp = loadTauriConfig().app.security.devCsp;
+    expect(devCsp["script-src"]).not.toMatch(/https?:\/\//);
+    expect(devCsp["style-src"]).not.toMatch(/https?:\/\//);
+  });
 });

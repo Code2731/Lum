@@ -88,7 +88,12 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - 릴리스 워크플로: 기본 태그 v0.4.1 갱신, 제거된 인앱 업데이터 서명 환경변수 정리, 태그/버전 사전 검증.
   - 릴리스 후 `SHA256SUMS.txt` 자동 생성·업로드 잡 추가. 설치 파일 무결성 검증 가능.
   - CI: `npm ci` 고정 설치 + 프로덕션 의존성 `npm audit --audit-level=high` 게이트.
-- **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,184, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0.
+- **Phase 163 — 동적 UI 데드코드 제거·CSP 강화**:
+  - 어디에서도 import되지 않고 `react@19/umd` 404로 동작하지 않던 `DynamicUIRenderer`(+테스트) 제거.
+  - 미사용 `@babel/standalone` 의존 제거(lockfile 포함).
+  - `tauri.conf.json` CSP에서 `unpkg.com`/`cdn.tailwindcss.com` 제거 — 프로덕션 script/style을 `'self'`로 제한.
+  - `securityConfig.test.ts`에 외부 script/style origin 금지 회귀 가드 2건 추가.
+- **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,183, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0.
 
 ## Build & Dev Commands
 
