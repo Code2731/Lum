@@ -129,6 +129,13 @@ export function useVoiceInput({
   const stopEventReceivedRef = useRef(false);
   const stopFallbackGuardRef = useRef<{ text: string; ts: number } | null>(null);
 
+  // 이벤트 핸들러가 effect flush를 기다리지 않고 최신 녹음 상태를 보도록
+  // ref와 state를 항상 함께 갱신한다.
+  const updateRecordingState = useCallback((next: boolean) => {
+    isRecordingRef.current = next;
+    setIsRecording(next);
+  }, []);
+
   useEffect(() => {
     onTranscriptRef.current = onTranscript;
   }, [onTranscript]);
@@ -143,10 +150,6 @@ export function useVoiceInput({
       }
     };
   }, []);
-
-  useEffect(() => {
-    isRecordingRef.current = isRecording;
-  }, [isRecording]);
 
   const emitTranscript = useCallback((raw: string) => {
     const text = raw.trim();
@@ -187,7 +190,7 @@ export function useVoiceInput({
     invoke<boolean>("voice_recording_status")
       .then((on) => {
         if (!mountedRef.current) return;
-        setIsRecording(Boolean(on));
+        updateRecordingState(Boolean(on));
         setVoiceStatus(on ? "listening" : "idle");
       })
       .catch(() => {});
@@ -203,7 +206,8 @@ export function useVoiceInput({
       if (!mountedRef.current) return;
       // 이전 세션의 늦은 transcript 이벤트가 새 녹음 세션을 깨지 않도록 차단.
       // 정상 stop 흐름에서는 awaitingStopEvent=true 상태에서만 transcript를 처리한다.
-      if (!awaitingStopEventRef.current && isRecordingRef.current) {
+      // start IPC가 진행 중인 구간(voiceBusy)도 새 세션 시작으로 보고 차단한다.
+      if (!awaitingStopEventRef.current && (isRecordingRef.current || voiceBusyRef.current)) {
         return;
       }
       const payload = (event.payload ?? "").trim();
@@ -216,7 +220,7 @@ export function useVoiceInput({
           // stop 반환값 fallback 뒤 지연 도착한 동일 이벤트는 중복 주입을 막는다.
           stopFallbackGuardRef.current = null;
           if (!mountedRef.current) return;
-          setIsRecording(false);
+          updateRecordingState(false);
           setVoiceError(null);
           clearPartialTranscript();
           setVoiceStatus("idle");
@@ -228,7 +232,7 @@ export function useVoiceInput({
       }
       clearPartialTranscript();
       emitTranscript(payload);
-      setIsRecording(false);
+      updateRecordingState(false);
       setVoiceError(null);
       setVoiceStatus("idle");
     })
@@ -276,7 +280,7 @@ export function useVoiceInput({
     const statePromise = listen<boolean>("voice_recording_state", (event) => {
       const on = Boolean(event.payload);
       if (!mountedRef.current) return;
-      setIsRecording(on);
+      updateRecordingState(on);
       if (on) {
         setVoiceError(null);
         if (!awaitingStopEventRef.current) {
@@ -299,7 +303,7 @@ export function useVoiceInput({
     const errorPromise = listen<string>("voice_recording_error", (event) => {
       if (!mountedRef.current) return;
       clearPartialTranscript();
-      setIsRecording(false);
+      updateRecordingState(false);
       setVoiceError(parseVoiceError(String(event.payload ?? "")));
       setVoiceStatus("error");
     })
@@ -339,7 +343,7 @@ export function useVoiceInput({
       void errorPromise;
       void modelDownloadPromise;
     };
-  }, [clearPartialTranscript, enabled, emitTranscript, flushPendingPartialTranscript]);
+  }, [clearPartialTranscript, enabled, emitTranscript, flushPendingPartialTranscript, updateRecordingState]);
 
   const handleMicToggle = useCallback(async () => {
     if (!enabled || voiceBusyRef.current) return;
@@ -349,7 +353,7 @@ export function useVoiceInput({
       if (isRecording) {
         awaitingStopEventRef.current = true;
         stopEventReceivedRef.current = false;
-        setIsRecording(false);
+        updateRecordingState(false);
         setVoiceStatus("processing");
         const transcript = await invoke<string>("stop_voice_recording");
         // 백엔드는 성공 시 voice_transcript 이벤트를 emit한다.
@@ -370,7 +374,7 @@ export function useVoiceInput({
       } else {
         await invoke("start_voice_recording");
         if (!mountedRef.current) return;
-        setIsRecording(true);
+        updateRecordingState(true);
         setVoiceError(null);
         clearPartialTranscript();
         setVoiceStatus("listening");
@@ -382,11 +386,11 @@ export function useVoiceInput({
       try {
         const on = await invoke<boolean>("voice_recording_status");
         if (!mountedRef.current) return;
-        setIsRecording(Boolean(on));
+        updateRecordingState(Boolean(on));
         setVoiceStatus(on ? "listening" : "idle");
       } catch {
         if (!mountedRef.current) return;
-        setIsRecording(false);
+        updateRecordingState(false);
         setVoiceStatus("idle");
       }
       if (!mountedRef.current) return;
@@ -400,7 +404,7 @@ export function useVoiceInput({
       if (!mountedRef.current) return;
       setVoiceBusy(false);
     }
-  }, [clearPartialTranscript, emitTranscript, enabled, isRecording]);
+  }, [clearPartialTranscript, emitTranscript, enabled, isRecording, updateRecordingState]);
 
   const clearVoiceError = useCallback(() => {
     setVoiceError(null);

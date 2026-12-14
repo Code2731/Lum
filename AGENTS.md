@@ -93,7 +93,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - 미사용 `@babel/standalone` 의존 제거(lockfile 포함).
   - `tauri.conf.json` CSP에서 `unpkg.com`/`cdn.tailwindcss.com` 제거 — 프로덕션 script/style을 `'self'`로 제한.
   - `securityConfig.test.ts`에 외부 script/style origin 금지 회귀 가드 2건 추가.
-- **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,183, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0.
+- **Phase 164 — 음성 입력 상태 정합성·테스트 안정화**:
+  - `useVoiceInput`: `isRecordingRef`와 state를 `updateRecordingState`로 함께 갱신 — effect flush 전 `isRecordingRef`가 낡아 이전 세션 이벤트가 통과하던 창 제거.
+  - 새 세션 `start_voice_recording` IPC 진행 중(`voiceBusyRef`) 도착한 이전 세션 transcript도 차단.
+  - WarpInputBar 음성 테스트의 고정 30/40ms sleep을 `waitFor` 기반으로 교체하고, start 대기 중 stale 이벤트 무시 회귀 가드 1건 추가.
+- **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,184, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0.
 
 ## Build & Dev Commands
 

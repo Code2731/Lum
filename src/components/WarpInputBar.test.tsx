@@ -701,13 +701,18 @@ describe("WarpInputBar — dumb input, 라우팅은 상위에서", () => {
       return;
     });
     const { getByLabelText, onChange } = setup();
+    await waitFor(() => expect(voiceListeners).not.toHaveLength(0));
 
     await act(async () => {
       fireEvent.click(getByLabelText("음성 녹음 시작"));
     });
+    await waitFor(() => expect(getByLabelText("음성 녹음 중지")).toBeInTheDocument());
     await act(async () => {
       fireEvent.click(getByLabelText("음성 녹음 중지"));
-      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    await waitFor(() => {
+      const calls = onChange.mock.calls.filter(([v]) => v === "git status");
+      expect(calls).toHaveLength(1);
     });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 650));
@@ -727,14 +732,22 @@ describe("WarpInputBar — dumb input, 라우팅은 상위에서", () => {
       return;
     });
     const { getByLabelText, onChange } = setup();
+    await waitFor(() => expect(voiceListeners).not.toHaveLength(0));
 
     // 세션 A: stop fallback으로 old transcript 1회 주입
     await act(async () => {
       fireEvent.click(getByLabelText("음성 녹음 시작"));
     });
+    await waitFor(() => expect(getByLabelText("음성 녹음 중지")).toBeInTheDocument());
     await act(async () => {
       fireEvent.click(getByLabelText("음성 녹음 중지"));
-      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    await waitFor(() => {
+      const calls = onChange.mock.calls.filter(([v]) => v === "old transcript");
+      expect(calls).toHaveLength(1);
+    });
+    await waitFor(() => expect(getByLabelText("음성 녹음 시작")).toBeInTheDocument());
+    await act(async () => {
       const stateCb = voiceStateListeners[voiceStateListeners.length - 1];
       stateCb?.({ payload: false });
     });
@@ -743,7 +756,7 @@ describe("WarpInputBar — dumb input, 라우팅은 상위에서", () => {
     await act(async () => {
       fireEvent.click(getByLabelText("음성 녹음 시작"));
     });
-    expect(getByLabelText("음성 녹음 중지")).toBeInTheDocument();
+    await waitFor(() => expect(getByLabelText("음성 녹음 중지")).toBeInTheDocument());
 
     // 세션 A의 늦은 이벤트 도착 가정
     await act(async () => {
@@ -755,6 +768,61 @@ describe("WarpInputBar — dumb input, 라우팅은 상위에서", () => {
     expect(getByLabelText("음성 녹음 중지")).toBeInTheDocument();
     const sameCalls = onChange.mock.calls.filter(([v]) => v === "old transcript");
     expect(sameCalls).toHaveLength(1);
+  });
+
+  it("새 세션 start IPC 대기 중 도착한 이전 transcript 이벤트도 무시", async () => {
+    let startCallCount = 0;
+    let resolveStartB: (() => void) | null = null;
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "start_voice_recording") {
+        startCallCount += 1;
+        if (startCallCount >= 2) {
+          return new Promise<void>((resolve) => {
+            resolveStartB = resolve;
+          });
+        }
+        return Promise.resolve(undefined);
+      }
+      if (cmd === "stop_voice_recording") return Promise.resolve("old transcript");
+      if (cmd === "voice_recording_status") return Promise.resolve(false);
+      return Promise.resolve(undefined);
+    });
+    const { getByLabelText, onChange } = setup();
+    await waitFor(() => expect(voiceListeners).not.toHaveLength(0));
+
+    // 세션 A: stop fallback으로 old transcript 1회 주입
+    await act(async () => {
+      fireEvent.click(getByLabelText("음성 녹음 시작"));
+    });
+    await waitFor(() => expect(getByLabelText("음성 녹음 중지")).toBeInTheDocument());
+    await act(async () => {
+      fireEvent.click(getByLabelText("음성 녹음 중지"));
+    });
+    await waitFor(() => {
+      const calls = onChange.mock.calls.filter(([v]) => v === "old transcript");
+      expect(calls).toHaveLength(1);
+    });
+    await waitFor(() => expect(getByLabelText("음성 녹음 시작")).toBeInTheDocument());
+
+    // 세션 B start IPC가 아직 진행 중인 구간
+    await act(async () => {
+      fireEvent.click(getByLabelText("음성 녹음 시작"));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      const cb = voiceListeners[voiceListeners.length - 1];
+      cb?.({ payload: "old transcript" });
+    });
+
+    // 늦은 이벤트가 상태를 되돌리지 않고 추가 주입도 없다.
+    expect(getByLabelText("음성 준비 중")).toBeDisabled();
+    expect(onChange.mock.calls.filter(([v]) => v === "old transcript")).toHaveLength(1);
+
+    await act(async () => {
+      resolveStartB?.();
+      await Promise.resolve();
+    });
+    expect(getByLabelText("음성 녹음 중지")).toBeInTheDocument();
   });
 
   it("마이크 시작 실패 시 오류 배지 표시", async () => {
