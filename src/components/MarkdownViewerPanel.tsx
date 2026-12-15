@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
+import { classifyMarkdownHref } from "../utils/markdownLinks";
 import { Eye, FileText, FileWarning, X, Copy } from "lucide-react";
 import { SMALL_ICON_SIZE } from "../constants/ui";
 import { IconButton } from "@/components/ui/icon-button";
@@ -159,21 +160,18 @@ const MarkdownViewerPanel: React.FC<Props> = ({ path, title, content, loading, e
                 },
                 pre: ({ children }) => <>{children}</>,
                 a: ({ href, children }) => {
-                  if (!href) {
+                  // http(s)/mailto만 클릭 가능 — file:, javascript: 등은 텍스트로만 표시한다.
+                  const kind = classifyMarkdownHref(href);
+                  if (kind === "unsafe") {
                     return <span>{children}</span>;
                   }
-                  // http(s)/mailto만 링크로 렌더 — file:, javascript: 등 내비게이션 차단.
-                  const isExternal = /^https?:/i.test(href);
-                  const isSafe = isExternal || /^mailto:/i.test(href);
-                  if (!isSafe) {
-                    return <span>{children}</span>;
-                  }
+                  const isExternal = kind === "external";
                   return (
                     <a
                       href={href}
                       className="text-cyan-300 underline underline-offset-2 hover:text-cyan-100"
                       target={isExternal ? "_blank" : undefined}
-                      rel={isExternal ? "noreferrer" : undefined}
+                      rel={isExternal ? "noopener noreferrer" : undefined}
                     >
                       {children}
                     </a>

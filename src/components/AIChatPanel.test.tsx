@@ -107,4 +107,31 @@ describe("AIChatPanel", () => {
       expect(writeText).toHaveBeenCalledWith("임시 에러");
     }
   });
+
+  it("AI 응답 링크는 안전한 스킴만 렌더링하고 원시 HTML을 실행하지 않는다", () => {
+    const { container } = render(
+      <AIChatPanel
+        {...createProps()}
+        messages={[
+          {
+            id: "m1",
+            role: "assistant",
+            timestamp: 1,
+            content:
+              "[safe](https://example.com) [mail](mailto:user@example.com) [bad](javascript:alert(1)) <img src=x onerror=alert(1)>",
+          },
+        ]}
+      />,
+    );
+
+    const links = Array.from(container.querySelectorAll("a"));
+    expect(links).toHaveLength(2);
+    expect(links[0]).toHaveAttribute("href", "https://example.com");
+    expect(links[0]).toHaveAttribute("target", "_blank");
+    expect(links[0]).toHaveAttribute("rel", "noopener noreferrer");
+    expect(links[1]).toHaveAttribute("href", "mailto:user@example.com");
+    expect(links.some((a) => (a.getAttribute("href") ?? "").startsWith("javascript:"))).toBe(false);
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("bad")).toBeInTheDocument();
+  });
 });

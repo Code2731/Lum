@@ -108,7 +108,12 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - 차단: `rm` 플래그 재배열/치명적 대상(`/`, `~`, `$HOME`, 시스템 디렉터리, `--no-preserve-root`), fork bomb, 블록 디바이스 직접 쓰기, PowerShell 루트 재귀 삭제.
   - 위험: 재귀 `rm`, 원격 스크립트 파이프→셸(`curl | sudo bash`, `bash <(curl ...)`), PowerShell `-enc`, 시스템 전원 제어.
   - `sandbox::tests` 12건 추가(기존 분류 유지 + 우회/오탐 가드). ReAct는 `Blocked`/`Dangerous`를 자동 거부한다.
-- **검증 기준**: `cargo test --no-default-features` 480 + 18, `npx vitest run` 2,184, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 167 — Markdown 링크 스킴 검증**:
+  - `src/utils/markdownLinks.ts` — `http(s)`/`mailto`만 허용, `javascript:`/`data:`/`file:`/상대경로/제어문자 포함 href는 unsafe.
+  - `AIChatPanel`(AI 응답)과 `MarkdownViewerPanel`(문서 뷰어)에 공용 분류기 적용 — unsafe 링크는 클릭 불가 텍스트, 외부 링크는 `noopener noreferrer`.
+  - 원시 HTML은 `react-markdown` 기본 동작대로 실행되지 않음을 컴포넌트 테스트로 고정.
+  - `markdownLinks` 단위 3건 + 컴포넌트 2건 추가.
+- **검증 기준**: `cargo test --no-default-features` 480 + 18, `npx vitest run` 2,189, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 

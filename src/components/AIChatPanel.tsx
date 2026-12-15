@@ -7,6 +7,7 @@ import { ActionFlowBar } from "@/components/ui/action-flow-bar";
 import type { ChatMessage } from "../hooks/useAIChat";
 import { SMALL_ICON_SIZE } from "../constants/ui";
 import { isRoutingError } from "../utils/errorMessage";
+import { classifyMarkdownHref } from "../utils/markdownLinks";
 
 interface Props {
   messages: ChatMessage[];
@@ -576,6 +577,24 @@ export const MessageBubble: React.FC<{
               h1: ({ children }) => <h1 className={`font-semibold mt-2 mb-1 ${compact ? "text-xs" : "text-base"}`}>{children}</h1>,
               h2: ({ children }) => <h2 className={`font-semibold mt-2 mb-1 ${compact ? "text-xs" : "text-base"}`}>{children}</h2>,
               h3: ({ children }) => <h3 className="font-semibold mt-1.5 mb-0.5 text-sm">{children}</h3>,
+              a: ({ href, children }) => {
+                // AI 응답의 링크도 http(s)/mailto만 클릭 가능 — javascript:/file:/data: 차단.
+                const kind = classifyMarkdownHref(href);
+                if (kind === "unsafe") {
+                  return <span>{children}</span>;
+                }
+                const isExternal = kind === "external";
+                return (
+                  <a
+                    href={href}
+                    className="text-accent underline underline-offset-2 hover:text-white"
+                    target={isExternal ? "_blank" : undefined}
+                    rel={isExternal ? "noopener noreferrer" : undefined}
+                  >
+                    {children}
+                  </a>
+                );
+              },
             }}
           >
             {msg.content}

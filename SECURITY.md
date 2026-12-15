@@ -98,6 +98,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - `src-tauri/tauri.conf.json`에 프로덕션 CSP와 dev CSP를 분리했습니다.
 - 프로덕션 CSP는 스크립트/스타일을 `'self'`로 제한하고 외부 CDN origin을 허용하지 않습니다. dev CSP는 Vite HMR용 loopback 연결만 추가로 허용합니다.
 - 미사용·고장난 동적 UI 샌드박스 컴포넌트(`DynamicUIRenderer`)와 `@babel/standalone` 의존을 제거해 원격 스크립트 실행 경로를 없앴습니다.
+- AI 채팅·문서 Markdown은 원시 HTML을 실행하지 않으며(`react-markdown` 기본), 링크는 `classifyMarkdownHref`로 `http(s)`/`mailto`만 허용합니다. `javascript:`/`data:`/`file:`/제어문자 포함 href는 클릭 불가 텍스트로 렌더링합니다 (`src/utils/markdownLinks.ts`).
 - `src/securityConfig.test.ts`가 CSP의 IPC 허용과 외부 스크립트/스타일 origin 금지를 회귀 검증합니다.
 
 ### 2.9 업데이터
@@ -192,4 +193,5 @@ npm run audit:rust
 - `save_config_*` — 원자 저장/백업 복구
 - `react_agent_undo_*` — 백업/복원 정합성
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb 등)
+- `markdownLinks.test.ts` — Markdown href 스킴 허용/차단(javascript:, data:, file:, 제어문자)
 - `src/securityConfig.test.ts` — CSP IPC 허용 + 외부 스크립트/스타일 origin 금지

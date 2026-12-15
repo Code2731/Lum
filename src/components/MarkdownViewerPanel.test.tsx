@@ -125,4 +125,27 @@ describe("MarkdownViewerPanel", () => {
       expect(clipboardMock.writeText).toHaveBeenCalledWith("문서를 열 수 없습니다");
     }
   });
+
+  it("마크다운 링크는 안전한 스킴만 렌더링하고 원시 HTML을 실행하지 않는다", () => {
+    const { container } = render(
+      <MarkdownViewerPanel
+        path="/tmp/doc.md"
+        title="문서"
+        content="[ok](https://example.com) [mail](mailto:user@example.com) [bad](javascript:alert(1)) <img src=x onerror=alert(1)>"
+        loading={false}
+        error={null}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const links = Array.from(container.querySelectorAll("article a"));
+    expect(links).toHaveLength(2);
+    expect(links[0]).toHaveAttribute("href", "https://example.com");
+    expect(links[0]).toHaveAttribute("target", "_blank");
+    expect(links[0]).toHaveAttribute("rel", "noopener noreferrer");
+    expect(links[1]).toHaveAttribute("href", "mailto:user@example.com");
+    expect(links.some((a) => (a.getAttribute("href") ?? "").startsWith("javascript:"))).toBe(false);
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("bad")).toBeInTheDocument();
+  });
 });
