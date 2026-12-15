@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   SlidersHorizontal, Loader2,
   Zap, Sparkles, FolderOpen, Wifi, RefreshCw, Check, Database, Copy, X,
@@ -1286,32 +1286,32 @@ const VoiceHookDiagnosticsSection: React.FC = () => {
               onClick={async () => {
                 if (!voiceHookFolderPath) return;
                 try {
-                  await openPath(voiceHookFolderPath);
-                  setCopyMsg("~/.lum_whisper 폴더를 열었습니다.");
+                  await revealItemInDir(voiceHookFolderPath);
+                  setCopyMsg("~/.lum_whisper 폴더를 탐색기에서 선택했습니다.");
                 } catch (e) {
-                  setError(`음성 훅 폴더 열기 실패: ${formatErrorMessage(e)}`);
+                  setError(`음성 훅 폴더 표시 실패: ${formatErrorMessage(e)}`);
                 }
               }}
               disabled={!voiceHookFolderPath}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-cyan-400/25 bg-cyan-500/10 hover:bg-cyan-500/20 text-xs text-cyan-100 disabled:opacity-40 transition-colors"
             >
-              <FolderOpen size={11} /> ~/.lum_whisper 열기
+              <FolderOpen size={11} /> ~/.lum_whisper 보기
             </button>
             <button
               onClick={async () => {
                 if (!info?.transcript_exists || !info.transcript_path) return;
                 try {
-                  await openPath(info.transcript_path);
-                  setCopyMsg("transcript 파일을 열었습니다.");
+                  await revealItemInDir(info.transcript_path);
+                  setCopyMsg("transcript 파일을 탐색기에서 선택했습니다.");
                 } catch (e) {
-                  setError(`transcript 파일 열기 실패: ${formatErrorMessage(e)}`);
+                  setError(`transcript 파일 표시 실패: ${formatErrorMessage(e)}`);
                 }
               }}
               disabled={!info?.transcript_exists}
-              title={info?.transcript_exists ? "last_transcript.txt 열기" : "열 수 있는 transcript 파일이 없습니다"}
+              title={info?.transcript_exists ? "last_transcript.txt를 탐색기에서 보기" : "표시할 transcript 파일이 없습니다"}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-cyan-400/20 bg-cyan-500/8 hover:bg-cyan-500/16 text-xs text-cyan-100 disabled:opacity-40 transition-colors"
             >
-              <FolderOpen size={11} /> transcript 열기
+              <FolderOpen size={11} /> transcript 보기
             </button>
             <button
               onClick={async () => {
@@ -1365,41 +1365,41 @@ const VoiceHookDiagnosticsSection: React.FC = () => {
               onClick={async () => {
                 if (!canOpenStartHookFile || !info?.start_hook_target) return;
                 try {
-                  await openPath(info.start_hook_target);
-                  setCopyMsg("시작 훅 파일을 열었습니다.");
+                  await revealItemInDir(info.start_hook_target);
+                  setCopyMsg("시작 훅 파일을 탐색기에서 선택했습니다.");
                 } catch (e) {
-                  setError(`시작 훅 파일 열기 실패: ${formatErrorMessage(e)}`);
+                  setError(`시작 훅 파일 표시 실패: ${formatErrorMessage(e)}`);
                 }
               }}
               disabled={!canOpenStartHookFile}
               title={
                 canOpenStartHookFile
-                  ? "시작 훅 파일 열기"
-                  : "env 명령 기반 훅은 파일로 직접 열 수 없습니다"
+                  ? "시작 훅 파일을 탐색기에서 보기"
+                  : "env 명령 기반 훅은 파일로 직접 표시할 수 없습니다"
               }
               className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-white/10 bg-white/5 hover:bg-white/10 text-xs text-white/75 disabled:opacity-40 transition-colors"
             >
-              <FolderOpen size={11} /> 시작 훅 열기
+              <FolderOpen size={11} /> 시작 훅 보기
             </button>
             <button
               onClick={async () => {
                 if (!canOpenStopHookFile || !info?.stop_hook_target) return;
                 try {
-                  await openPath(info.stop_hook_target);
-                  setCopyMsg("종료 훅 파일을 열었습니다.");
+                  await revealItemInDir(info.stop_hook_target);
+                  setCopyMsg("종료 훅 파일을 탐색기에서 선택했습니다.");
                 } catch (e) {
-                  setError(`종료 훅 파일 열기 실패: ${formatErrorMessage(e)}`);
+                  setError(`종료 훅 파일 표시 실패: ${formatErrorMessage(e)}`);
                 }
               }}
               disabled={!canOpenStopHookFile}
               title={
                 canOpenStopHookFile
-                  ? "종료 훅 파일 열기"
-                  : "env 명령 기반 훅은 파일로 직접 열 수 없습니다"
+                  ? "종료 훅 파일을 탐색기에서 보기"
+                  : "env 명령 기반 훅은 파일로 직접 표시할 수 없습니다"
               }
               className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-white/10 bg-white/5 hover:bg-white/10 text-xs text-white/75 disabled:opacity-40 transition-colors"
             >
-              <FolderOpen size={11} /> 종료 훅 열기
+              <FolderOpen size={11} /> 종료 훅 보기
             </button>
           </div>
 

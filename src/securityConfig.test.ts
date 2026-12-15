@@ -11,6 +11,15 @@ function loadTauriConfig(): any {
   return JSON.parse(readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8"));
 }
 
+function loadDefaultCapability(): {
+  identifier: string;
+  permissions: unknown[];
+} {
+  return JSON.parse(
+    readFileSync(resolve(process.cwd(), "src-tauri/capabilities/default.json"), "utf8"),
+  );
+}
+
 describe("tauri security config", () => {
   it("프로덕션 CSP가 켜져 있고 Tauri IPC를 허용한다", () => {
     const security = loadTauriConfig().app.security;
@@ -39,5 +48,34 @@ describe("tauri security config", () => {
     const devCsp = loadTauriConfig().app.security.devCsp;
     expect(devCsp["script-src"]).not.toMatch(/https?:\/\//);
     expect(devCsp["style-src"]).not.toMatch(/https?:\/\//);
+  });
+});
+
+describe("tauri capability permissions", () => {
+  it("opener 권한은 http/https URL과 탐색기 노출만 허용한다", () => {
+    const capability = loadDefaultCapability();
+    const permissions = capability.permissions;
+
+    expect(permissions).not.toContain("opener:default");
+    expect(permissions).not.toContain("opener:allow-open-path");
+    expect(permissions).toContain("opener:allow-reveal-item-in-dir");
+
+    const openUrlPermission = permissions.find(
+      (permission): permission is { identifier: string; allow?: Array<{ url?: string }> } =>
+        typeof permission === "object" &&
+        permission !== null &&
+        (permission as { identifier?: unknown }).identifier === "opener:allow-open-url",
+    );
+    expect(openUrlPermission).toBeTruthy();
+    const allowedUrls = (openUrlPermission?.allow ?? [])
+      .map((entry) => entry.url)
+      .filter((url): url is string => typeof url === "string")
+      .sort();
+    expect(allowedUrls).toEqual(["http://*", "https://*"]);
+
+    const serialized = JSON.stringify(permissions);
+    expect(serialized).not.toContain("opener:allow-open-path");
+    expect(serialized).not.toContain('"shell:');
+    expect(serialized).not.toContain('"fs:');
   });
 });

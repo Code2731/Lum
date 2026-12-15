@@ -118,7 +118,12 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `vendor/serde-saphyr` 0.0.16 원본 소스 vendoring + `[patch.crates-io]`: `mistralrs-core`가 고정한 `regex <1.13`과 gossipsub 0.50의 `regex ^1.13` 충돌을 regex 상한 제거로 해소.
   - `webpki-roots@1.0.7` → `1.0.10` 갱신.
   - `cargo-audit`: 전체 lockfile advisory 90 → 47(optional 기능 전용 의존성), 기본 빌드 그래프 35 → **0**. `audit-baseline.json` 허용 목록 비움.
-- **검증 기준**: `cargo test --no-default-features` 480 + 18, `npx vitest run` 2,189, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 169 — Tauri opener 권한 최소화**:
+  - `capabilities/default.json`: `opener:default` 제거 → `opener:allow-open-url`을 `http://*`/`https://*`로 명시 스코프 + `opener:allow-reveal-item-in-dir`만 허용. `open-path`/`mailto:`/`tel:` 권한 없음.
+  - 프론트의 모든 `openPath` 호출을 `revealItemInDir`로 전환(작업 공간 파일, 음성 훅/transcript, LoRA 결과 폴더). TerminalPane 로컬 경로의 `file://` openUrl 제거 → http(s)는 `openUrl`, 로컬 경로는 탐색기 표시.
+  - XllmPanel/FileExplorerPanel 버튼·툴팁·메시지를 "탐색기에서 보기" 의미로 정리, 테스트 opener mock 갱신.
+  - `securityConfig.test.ts`에 capability 회귀 가드 추가(`opener:default`/`open-path`/`shell:`/`fs:` 부재 + URL 스코프).
+- **검증 기준**: `cargo test --no-default-features` 480 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 

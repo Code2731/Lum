@@ -15,7 +15,7 @@ interface Props {
   cwd: string;
   onClose: () => void;
   onCdTo: (path: string) => void;  // 터미널에 `cd <path>` 주입
-  onOpenFile: (path: string) => void;  // 터미널에 파일 open 주입
+  onOpenFile: (path: string) => void;  // 선택한 파일을 OS 탐색기에서 표시
 }
 
 export interface FileExplorerFlowSummary {
@@ -215,7 +215,7 @@ export default function FileExplorerPanel({ cwd, onClose, onCdTo, onOpenFile }: 
             key={e.path}
             onClick={() => handleEntryClick(e, false)}
             onDoubleClick={() => handleEntryClick(e, true)}
-            title={e.is_dir ? "더블클릭: 이 폴더로 cd / 클릭: 열기" : "더블클릭: 파일 열기"}
+            title={e.is_dir ? "더블클릭: 이 폴더로 cd / 클릭: 열기" : "더블클릭: 탐색기에서 보기"}
             className="lum-explorer-row flex items-center gap-1.5 px-3 py-1.5 text-sm hover:bg-white/[0.06] cursor-pointer text-white/72 border-b border-transparent hover:border-white/[0.06]"
           >
             {e.is_dir ? (

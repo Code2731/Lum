@@ -46,6 +46,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn(),
+  revealItemInDir: vi.fn(),
 }));
 
 vi.mock("@xterm/xterm", () => {

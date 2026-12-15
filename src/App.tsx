@@ -2,7 +2,8 @@ import React, { useState, useRef, useCallback, useEffect, useMemo, lazy, Suspens
 import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from "react-resizable-panels";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { normalizeBlockId, shortPath, quoteShellPath } from "./utils";
-import { openPath, openUrl } from "@tauri-apps/plugin-opener";import { isCancelError, formatAIErrorMessage } from "./utils/errorMessage";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { isCancelError, formatAIErrorMessage } from "./utils/errorMessage";
 import { useTerminalBlocks } from "./hooks/useTerminalBlocks";
 import { useAIProcessing } from "./hooks/useAIProcessing";
 import { useHardwareSpecs } from "./hooks/useHardwareSpecs";
@@ -1400,8 +1401,8 @@ const App: React.FC = () => {
               }}
               onOpenFile={(p) => {
                 if (maybeOpenMarkdownInViewer(p)) return;
-                // 셸을 거치지 않고 OS 기본 앱으로 연다 — 파일명을 통한 명령 주입 차단.
-                openPath(p).catch(() => {});
+                // 로컬 경로는 OS 기본 앱 실행 없이 파일 탐색기에서만 보여준다.
+                revealItemInDir(p).catch(() => {});
               }}
             />
           </div>

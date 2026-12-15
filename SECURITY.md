@@ -127,6 +127,14 @@ LUM은 다음 위치에만 데이터를 저장합니다(모두 사용자 홈 디
 
 네트워크로 전송되는 데이터는 사용자가 선택한 백엔드(로컬/LAN/클라우드)에만 한정됩니다.
 
+### 2.11 Tauri capability 최소 권한
+
+- `src-tauri/capabilities/default.json`은 `main` 창에만 적용됩니다.
+- `opener:default`를 제거하고 `opener:allow-open-url`을 `http://*`, `https://*`로 명시 제한했습니다 (`mailto:`/`tel:` 및 `open-path` 권한 없음).
+- 로컬 경로 동작은 OS 기본 앱 실행(`openPath`) 대신 `revealItemInDir`(파일 탐색기에서 선택)만 사용합니다. 작업 공간 파일, 음성 훅/transcript, LoRA 결과 폴더 모두 동일합니다.
+  - 참고: `reveal-item-in-dir`은 플러그인 명령 구조상 경로 스코프가 없어 임의 경로를 탐색기에서 선택할 수는 있으나, 파일을 실행하지는 않습니다.
+- `opener`/`shell`/`fs` 등 위험 플러그인 권한의 부재와 URL 스코프는 `securityConfig.test.ts`가 회귀 검증합니다.
+
 ---
 
 ## 3. 운영 가이드
@@ -157,6 +165,7 @@ LUM은 다음 위치에만 데이터를 저장합니다(모두 사용자 홈 디
 |------|------|-----------|
 | `shell` 도구 | `Blocked`/`Dangerous` 패턴은 자동 거부하지만 정적 패턴 휴리스틱이며 완전한 샌드박스가 아님(난독화·스크립트 파일 내부 명령은 검사 범위 밖) | 명령별 정책/OS 샌드박스 검토 |
 | 프롬프트 인젝션 | 완전 차단 불가 — 경로/도구/전송 게이트로 피해 최소화 | 도구별 세분화·정책 강화 |
+| 로컬 경로 노출 | `reveal-item-in-dir`은 경로 스코프가 없어 임의 경로를 탐색기에서 선택 가능(파일 실행 권한 아님) | Tauri 플러그인 스코프 지원 시 제한 |
 | GGUF/LoRA 파서 | mistralrs 등 서드파티 로더의 메모리 안전성에 의존 | 업스트림 추적 및 샌드박스 검토 |
 | 코드 서명 | 설치 파일이 OS 코드 서명/공증되지 않음(체크섬 `SHA256SUMS.txt`는 제공) | Windows/macOS 서명 자동화 |
 | 음성 훅 | `LUM_VOICE_*` 환경변수/스크립트가 로컬 명령을 실행 | 훅 서명/경로 검증 강화 |
@@ -193,4 +202,4 @@ npm run audit:rust
 - `react_agent_undo_*` — 백업/복원 정합성
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb 등)
 - `markdownLinks.test.ts` — Markdown href 스킴 허용/차단(javascript:, data:, file:, 제어문자)
-- `src/securityConfig.test.ts` — CSP IPC 허용 + 외부 스크립트/스타일 origin 금지
+- `src/securityConfig.test.ts` — CSP IPC 허용 + 외부 스크립트/스타일 origin 금지 + opener capability(http/https만, `open-path`/`opener:default` 금지)

@@ -25,7 +25,7 @@ import {
   isBackendOnlyInput,
 } from "../utils/backendPrefix";
 import type { ChatMessage } from "../hooks/useAIChat";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Copy } from "lucide-react";
 import type { XtermTheme } from "../hooks/useTerminalTheme";
 import { DEFAULT_TERMINAL_FONT_SIZE } from "../hooks/useTerminalTheme";
@@ -2643,12 +2643,16 @@ const TerminalPane: React.FC<Props> = ({
           onCopy={() => navigator.clipboard.writeText(contextMenu.text)}
           onRun={() => writeToPtyRef.current(contextMenu.text + "\r")}
           onExplain={() => ctxExplain(contextMenu.text)}
-          onWebSearch={() => openUrl(`https://www.google.com/search?q=${encodeURIComponent(contextMenu.text)}`)}
-          onOpen={() => openUrl(
-            /^https?:\/\//.test(contextMenu.text)
-              ? contextMenu.text
-              : `file://${contextMenu.text.replace(/^~/, "")}`,
-          )}
+          onWebSearch={() => openUrl(`https://www.google.com/search?q=${encodeURIComponent(contextMenu.text)}`).catch(() => {})}
+          onOpen={() => {
+            const text = contextMenu.text;
+            if (/^https?:\/\//.test(text)) {
+              openUrl(text).catch(() => {});
+            } else {
+              // 로컬 경로는 OS 기본 앱 실행 대신 파일 탐색기에서 표시한다.
+              revealItemInDir(text).catch(() => {});
+            }
+          }}
         />
       )}
 

@@ -285,8 +285,8 @@ const AppOverlays: React.FC<Props> = ({
               }}
               onRevealPath={async (path) => {
                 try {
-                  const { openPath } = await import("@tauri-apps/plugin-opener");
-                  await openPath(path);
+                  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+                  await revealItemInDir(path);
                 } catch {
                   /* noop */
                 }
