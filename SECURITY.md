@@ -157,7 +157,6 @@ LUM은 다음 위치에만 데이터를 저장합니다(모두 사용자 홈 디
 |------|------|-----------|
 | `shell` 도구 | `Blocked`/`Dangerous` 패턴은 자동 거부하지만 정적 패턴 휴리스틱이며 완전한 샌드박스가 아님(난독화·스크립트 파일 내부 명령은 검사 범위 밖) | 명령별 정책/OS 샌드박스 검토 |
 | 프롬프트 인젝션 | 완전 차단 불가 — 경로/도구/전송 게이트로 피해 최소화 | 도구별 세분화·정책 강화 |
-| Rust advisory 기준선 | 기본 빌드 그래프에 `libp2p 0.53` 전이 의존성 advisory 19건 허용(`src-tauri/audit-baseline.json`). `libp2p 0.57`은 `mistralrs-core`의 `serde-saphyr`가 요구하는 `regex <1.13`과 충돌. P2P는 opt-in | `mistralrs` 갱신 후 `libp2p`/전이 의존성 업그레이드 |
 | GGUF/LoRA 파서 | mistralrs 등 서드파티 로더의 메모리 안전성에 의존 | 업스트림 추적 및 샌드박스 검토 |
 | 코드 서명 | 설치 파일이 OS 코드 서명/공증되지 않음(체크섬 `SHA256SUMS.txt`는 제공) | Windows/macOS 서명 자동화 |
 | 음성 훅 | `LUM_VOICE_*` 환경변수/스크립트가 로컬 명령을 실행 | 훅 서명/경로 검증 강화 |
@@ -182,8 +181,8 @@ npm run audit:rust
 ```
 
 - `scripts/check-rust-audit.mjs`가 `cargo tree --no-default-features`에 실제로 포함된 패키지의 advisory만 검사합니다.
-- 기존에 허용된 19건은 `src-tauri/audit-baseline.json`에 사유와 함께 기록되어 있으며, **새 advisory가 추가되면 CI가 실패**합니다.
-- `embedded-ai`/`local-ai` 같은 optional 기능을 활성화한 빌드는 별도로 `cargo audit --file src-tauri/Cargo.lock`을 확인하세요.
+- 현재 기본 빌드 그래프에서 허용 중인 advisory는 **0건**이며, 새 advisory가 추가되면 CI가 실패합니다. `src-tauri/audit-baseline.json`은 불가피한 예외를 사유와 함께 기록하는 기준선입니다.
+- `embedded-ai`/`local-ai` 같은 optional 기능을 활성화한 빌드는 별도로 `cargo audit --file src-tauri/Cargo.lock`을 확인하세요 (optional 기능 전용 의존성은 기본 그래프 감사 범위 밖).
 
 주요 가드:
 - `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크

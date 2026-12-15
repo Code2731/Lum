@@ -113,6 +113,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `AIChatPanel`(AI 응답)과 `MarkdownViewerPanel`(문서 뷰어)에 공용 분류기 적용 — unsafe 링크는 클릭 불가 텍스트, 외부 링크는 `noopener noreferrer`.
   - 원시 HTML은 `react-markdown` 기본 동작대로 실행되지 않음을 컴포넌트 테스트로 고정.
   - `markdownLinks` 단위 3건 + 컴포넌트 2건 추가.
+- **Phase 168 — libp2p 0.57 전환·Rust advisory 0**:
+  - `libp2p` 0.53 → 0.57.1 (`json`, `macros` feature 추가), 미사용 direct `libp2p-request-response` 제거. `swarm.rs` 코드 변경 없이 컴파일.
+  - `vendor/serde-saphyr` 0.0.16 원본 소스 vendoring + `[patch.crates-io]`: `mistralrs-core`가 고정한 `regex <1.13`과 gossipsub 0.50의 `regex ^1.13` 충돌을 regex 상한 제거로 해소.
+  - `webpki-roots@1.0.7` → `1.0.10` 갱신.
+  - `cargo-audit`: 전체 lockfile advisory 90 → 47(optional 기능 전용 의존성), 기본 빌드 그래프 35 → **0**. `audit-baseline.json` 허용 목록 비움.
 - **검증 기준**: `cargo test --no-default-features` 480 + 18, `npx vitest run` 2,189, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands

@@ -46,8 +46,7 @@ portable-pty = "0.9"
 tokio = { version = "1", features = ["full"] }
 futures-util = "0.3"
 ignore = "0.4.25"
-libp2p = { version = "0.53", features = ["tcp", "dns", "websocket", "noise", "yamux", "mdns", "gossipsub", "request-response", "tokio"] }
-libp2p-request-response = { version = "0.26", features = ["json"] }
+libp2p = { version = "0.57", features = ["tcp", "dns", "websocket", "noise", "yamux", "mdns", "gossipsub", "request-response", "json", "macros", "tokio"] }
 enigo = "0.2"
 screenshots = "0.8"
 base64 = "0.22"
@@ -93,3 +92,9 @@ mistralrs-core = { git = "https://github.com/EricLBuehler/mistral.rs", rev = "2d
 [target.'cfg(target_os = "macos")'.dependencies]
 mistralrs = { git = "https://github.com/EricLBuehler/mistral.rs", rev = "2d4ba4f16f61e5e18be085d0dd137bc95cba038a", features = ["metal"], optional = true }
 mistralrs-core = { git = "https://github.com/EricLBuehler/mistral.rs", rev = "2d4ba4f16f61e5e18be085d0dd137bc95cba038a", optional = true }
+
+# libp2p 0.57(gossipsub 0.50 → regex ^1.13)과 mistralrs-core 0.8.1이 고정한
+# serde-saphyr 0.0.16(regex <1.13)의 충돌을 해소한다. vendor/serde-saphyr는
+# 원본 소스 그대로에 regex 상한만 제거한 패치다.
+[patch.crates-io]
+serde-saphyr = { path = "../vendor/serde-saphyr" }

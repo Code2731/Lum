@@ -1,0 +1,51 @@
+# LUM vendored patch of serde-saphyr 0.0.16.
+#
+# 원본은 mistralrs-core 0.8.1이 요구하는 `serde-saphyr ^0.0.16` 전용 패치다.
+# 원본 Cargo.toml은 `regex = ">= 1.0, < 1.13"` 상한을 두어 libp2p 0.57
+# (gossipsub 0.50 → regex ^1.13)과 의존성 해소가 충돌한다. serde-saphyr는
+# `Regex::new`만 사용하고 regex 1.x는 semver 호환(semver 범위 밖일 뿐)이므로
+# 상한만 제거했다. 소스 코드는 원본과 동일하며 라이선스는 MIT OR Apache-2.0.
+[package]
+name = "serde-saphyr"
+version = "0.0.16"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Vendored patch of serde-saphyr 0.0.16 for regex 1.13 compatibility"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+name = "serde_saphyr"
+path = "src/lib.rs"
+
+[dependencies]
+saphyr-parser = { package = "saphyr-parser-bw", version = "0.0.605" }
+serde = { version = "1", features = ["derive"] }
+smallvec = "2.0.0-alpha.12"
+serde_json = { version = "1", features = ["preserve_order"] }
+num-traits = { version = ">=0.2.0, <=0.2.19" }
+base64 = { version = ">=0.21.0, <=0.22.1" }
+zmij = "1.0"
+# 원본: ">= 1.0, < 1.13" — libp2p 0.57/gossipsub 0.50의 regex ^1.13과 충돌해 상한 제거.
+regex = ">= 1.0"
+nohash-hasher = "0.2"
+encoding_rs_io = "0.1"
+ahash = "0.8"
+annotate-snippets = "0.12"
+figment = { version = "0.10", optional = true }
+garde = { version = ">= 0.19.0, < 0.23", optional = true, features = ["derive"] }
+miette = { version = "7", optional = true, features = ["fancy"] }
+validator = { version = ">= 0.11, < 0.21", optional = true, features = ["derive"] }
+
+[features]
+default = []
+garde = ["dep:garde"]
+validator = ["dep:validator"]
+miette = ["dep:miette"]
+figment = ["dep:figment"]
+robotics = []
+
+[lints.rust]
+unsafe_code = "forbid"
