@@ -103,7 +103,12 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `scripts/check-rust-audit.mjs` + `src-tauri/audit-baseline.json` 추가 — 기본 빌드 그래프만 검사해 신규 advisory만 CI 차단, 기존 19건은 사유와 함께 기준선 허용.
   - CI에 `cargo-audit` 설치(`taiki-e/install-action`) + `npm run audit:rust` 단계 추가.
   - libp2p 0.57 업그레이드는 `mistralrs-core`(`serde-saphyr`)의 `regex <1.13` 제약과 충돌해 보류.
-- **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,184, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 166 — ReAct 셸 명령 안전 게이트 강화**:
+  - `sandbox.rs`: 소문자/공백 정규화 + 셸 세그먼트 분해(`;`, `&&`, `||`, `|`) 후 구조적 검사 추가.
+  - 차단: `rm` 플래그 재배열/치명적 대상(`/`, `~`, `$HOME`, 시스템 디렉터리, `--no-preserve-root`), fork bomb, 블록 디바이스 직접 쓰기, PowerShell 루트 재귀 삭제.
+  - 위험: 재귀 `rm`, 원격 스크립트 파이프→셸(`curl | sudo bash`, `bash <(curl ...)`), PowerShell `-enc`, 시스템 전원 제어.
+  - `sandbox::tests` 12건 추가(기존 분류 유지 + 우회/오탐 가드). ReAct는 `Blocked`/`Dangerous`를 자동 거부한다.
+- **검증 기준**: `cargo test --no-default-features` 480 + 18, `npx vitest run` 2,184, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 

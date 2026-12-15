@@ -48,6 +48,9 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - **리뷰 모드(review)**: 읽기 전용. 쓰기·셸·MCP 호출 차단.
 - **Act 모드**: `react_tool_whitelist`에 포함된 도구만 실행.
 - **데스크톱 제어**(스크린샷/입력): `react_desktop_tools_enabled` opt-in + Act 모드에서만 노출.
+- **셸 명령 안전 게이트**: ReAct `shell`/`run_tests` 실행 전 `sandbox::verify_command_safety`가 명령을 검사합니다.
+  - `Blocked`/`Dangerous` 등급은 자동 실행을 거부하고 사용자가 터미널에서 직접 실행하도록 안내합니다. `Safe`/`Warning`만 실행됩니다.
+  - 공백 정규화 + `;`/`&&`/`||`/`|` 세그먼트 분해 후 구조적 검사: `rm` 플래그 재배열(`-fr`, `-r -f`, `--recursive --force`) 및 치명적 대상(`/`, `~`, `$HOME`, 시스템 디렉터리), fork bomb, 블록 디바이스 직접 쓰기, 원격 스크립트 파이프→셸(`curl | bash`, `bash <(curl ...)`), PowerShell 인코딩 실행(`-enc`)·루트 재귀 삭제, 시스템 전원 제어.
 - 모든 도구 실행은 사용자 승인 흐름을 전제로 하며, 실행 전 취소 플래그를 확인합니다.
 
 ### 2.3 MCP 최소 권한
@@ -151,7 +154,7 @@ LUM은 다음 위치에만 데이터를 저장합니다(모두 사용자 홈 디
 
 | 항목 | 설명 | 후속 방향 |
 |------|------|-----------|
-| `shell` 도구 | 승인 후에는 임의 명령 실행이 가능(도구 단위 화이트리스트이며 명령 단위가 아님) | 명령 정책/샌드박스 옵션 검토 |
+| `shell` 도구 | `Blocked`/`Dangerous` 패턴은 자동 거부하지만 정적 패턴 휴리스틱이며 완전한 샌드박스가 아님(난독화·스크립트 파일 내부 명령은 검사 범위 밖) | 명령별 정책/OS 샌드박스 검토 |
 | 프롬프트 인젝션 | 완전 차단 불가 — 경로/도구/전송 게이트로 피해 최소화 | 도구별 세분화·정책 강화 |
 | Rust advisory 기준선 | 기본 빌드 그래프에 `libp2p 0.53` 전이 의존성 advisory 19건 허용(`src-tauri/audit-baseline.json`). `libp2p 0.57`은 `mistralrs-core`의 `serde-saphyr`가 요구하는 `regex <1.13`과 충돌. P2P는 opt-in | `mistralrs` 갱신 후 `libp2p`/전이 의존성 업그레이드 |
 | GGUF/LoRA 파서 | mistralrs 등 서드파티 로더의 메모리 안전성에 의존 | 업스트림 추적 및 샌드박스 검토 |
@@ -188,4 +191,5 @@ npm run audit:rust
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
 - `save_config_*` — 원자 저장/백업 복구
 - `react_agent_undo_*` — 백업/복원 정합성
+- `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb 등)
 - `src/securityConfig.test.ts` — CSP IPC 허용 + 외부 스크립트/스타일 origin 금지
