@@ -66,6 +66,15 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Rust Dependency Audit
+        # 기본 빌드 그래프(--no-default-features) 기준 — 신규 advisory만 차단.
+        run: npm run audit:rust
+
       - name: Backend Check & Clippy
         # clippy 경고를 에러로 승격 — 테스트 코드(--all-targets)까지 정적 검증.
         run: cd src-tauri && cargo check --no-default-features && cargo clippy --no-default-features --all-targets -- -D warnings

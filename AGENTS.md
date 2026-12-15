@@ -97,7 +97,13 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `useVoiceInput`: `isRecordingRef`와 state를 `updateRecordingState`로 함께 갱신 — effect flush 전 `isRecordingRef`가 낡아 이전 세션 이벤트가 통과하던 창 제거.
   - 새 세션 `start_voice_recording` IPC 진행 중(`voiceBusyRef`) 도착한 이전 세션 transcript도 차단.
   - WarpInputBar 음성 테스트의 고정 30/40ms sleep을 `waitFor` 기반으로 교체하고, start 대기 중 stale 이벤트 무시 회귀 가드 1건 추가.
-- **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,184, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0.
+- **Phase 165 — Rust 의존성 보안 감사·호환 업데이트**:
+  - `Cargo.lock` 호환 업데이트: serde_json 1.0.157, url 2.5.9, crossbeam-epoch 0.9.21, cookie 0.18.4, h2 0.4.21, rustls 0.23.49, rustls-webpki 0.103.17, snow 0.9.7.
+  - `cargo-audit` 기준: 전체 lockfile advisory 90 → 74, 기본 빌드 그래프 35 → 19 (남은 19건은 libp2p 0.53 전이 의존성).
+  - `scripts/check-rust-audit.mjs` + `src-tauri/audit-baseline.json` 추가 — 기본 빌드 그래프만 검사해 신규 advisory만 CI 차단, 기존 19건은 사유와 함께 기준선 허용.
+  - CI에 `cargo-audit` 설치(`taiki-e/install-action`) + `npm run audit:rust` 단계 추가.
+  - libp2p 0.57 업그레이드는 `mistralrs-core`(`serde-saphyr`)의 `regex <1.13` 제약과 충돌해 보류.
+- **검증 기준**: `cargo test --no-default-features` 468 + 18, `npx vitest run` 2,184, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 
