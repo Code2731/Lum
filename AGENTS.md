@@ -123,6 +123,9 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - 프론트의 모든 `openPath` 호출을 `revealItemInDir`로 전환(작업 공간 파일, 음성 훅/transcript, LoRA 결과 폴더). TerminalPane 로컬 경로의 `file://` openUrl 제거 → http(s)는 `openUrl`, 로컬 경로는 탐색기 표시.
   - XllmPanel/FileExplorerPanel 버튼·툴팁·메시지를 "탐색기에서 보기" 의미로 정리, 테스트 opener mock 갱신.
   - `securityConfig.test.ts`에 capability 회귀 가드 추가(`opener:default`/`open-path`/`shell:`/`fs:` 부재 + URL 스코프).
+- **Phase 170 — 릴리스 파이프라인 품질 게이트**:
+  - `release.yml`에 `quality` 잡 추가 — `npm ci`, npm audit, 태그/버전 검사, lint, MVP readiness, Vitest, build/check:bundle, fmt, `cargo check`/clippy, `cargo test --no-default-features`, `cargo-audit`, Playwright E2E를 모두 통과해야 `build`(플랫폼 매트릭스) 시작.
+  - `RELEASE_TAG`를 워크플로 전역 `env`로 승격하고 `checksums`는 `build` 완료 후 그대로 실행.
 - **검증 기준**: `cargo test --no-default-features` 480 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands

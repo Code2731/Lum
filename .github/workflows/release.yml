@@ -11,10 +11,137 @@ on:
     tags:
       - 'v*'
 
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name || github.ref_name }}
+
 jobs:
+  quality:
+    # 태그 릴리스도 CI와 동일한 품질/보안 게이트를 통과한 경우에만 빌드한다.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Frontend Dependencies
+        run: npm ci
+
+      - name: Dependency Audit (npm)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Verify version matches release tag
+        shell: bash
+        run: node scripts/check-version.mjs --tag "$RELEASE_TAG"
+
+      - name: Lint Frontend
+        run: npm run lint
+
+      - name: MVP Readiness Check
+        run: npm run mvp:readiness
+
+      - name: Run Frontend Tests (Vitest)
+        run: npm test
+
+      - name: Build Frontend
+        run: npm run build
+
+      - name: Check Bundle Size
+        run: npm run check:bundle
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install System Dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            libasound2-dev libxdo-dev libxtst-dev libx11-dev libxrandr-dev \
+            libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev
+
+      - name: Rust Format Check
+        run: cd src-tauri && cargo fmt -- --check
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Rust Dependency Audit
+        run: npm run audit:rust
+
+      - name: Backend Check & Clippy
+        run: cd src-tauri && cargo check --no-default-features && cargo clippy --no-default-features --all-targets -- -D warnings
+
+      - name: Run Backend Tests
+        run: cd src-tauri && cargo test --no-default-features
+
+      - name: Install Playwright Browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright Smoke Test (CI noserver)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DEV_SERVER_LOG_FILE="/tmp/lum-e2e-dev-server.log"
+          npm run dev -- --host 127.0.0.1 --port 1420 >"${DEV_SERVER_LOG_FILE}" 2>&1 &
+          DEV_SERVER_PID=$!
+
+          cleanup() {
+            if kill -0 "${DEV_SERVER_PID}" >/dev/null 2>&1; then
+              kill "${DEV_SERVER_PID}" || true
+              wait "${DEV_SERVER_PID}" || true
+            fi
+          }
+          trap cleanup EXIT
+
+          echo "Starting Vite dev server for release quality E2E..."
+          for attempt in {1..60}; do
+            if curl -fsS http://127.0.0.1:1420 >/dev/null; then
+              echo "Vite server is ready."
+              break
+            fi
+            if ! kill -0 "${DEV_SERVER_PID}" >/dev/null 2>&1; then
+              echo "Vite server exited before readiness check."
+              echo "---- Vite server log (last 200 lines) ----"
+              tail -n 200 "${DEV_SERVER_LOG_FILE}" || true
+              exit 1
+            fi
+            if [ "${attempt}" -eq 60 ]; then
+              echo "Vite server failed to become ready within 60 seconds."
+              echo "---- Vite server log (last 200 lines) ----"
+              tail -n 200 "${DEV_SERVER_LOG_FILE}" || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          set +e
+          E2E_NO_WEB_SERVER=1 npm run test:e2e:noserver
+          TEST_STATUS=$?
+          set -e
+
+          if [ "${TEST_STATUS}" -ne 0 ]; then
+            echo "Playwright smoke test failed with status ${TEST_STATUS}."
+            echo "---- Playwright/CI log (last 200 lines) ----"
+            tail -n 200 "${DEV_SERVER_LOG_FILE}" || true
+            exit "${TEST_STATUS}"
+          fi
+
   build:
-    env:
-      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name || github.ref_name }}
+    needs: quality
     permissions:
       contents: write
     strategy:
@@ -121,8 +248,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    env:
-      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name || github.ref_name }}
     steps:
       - name: Download release assets
         env:

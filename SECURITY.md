@@ -107,6 +107,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - `check_for_update`는 최신 버전만 확인하고, 사용자는 GitHub Releases에서 직접 내려받습니다.
 - 릴리스 워크플로는 모든 설치 파일의 `SHA256SUMS.txt`를 자동 생성해 같은 릴리스에 업로드합니다. 사용자는 다운로드 후 체크섬을 검증할 수 있습니다.
 - 릴리스 태그(`vX.Y.Z`)와 `package.json`/`tauri.conf.json`/`Cargo.toml` 버전이 일치하지 않으면 릴리스 빌드가 실패합니다 (`scripts/check-version.mjs`).
+- 태그 릴리스는 `quality` 잡에서 CI와 동일한 게이트(npm audit, 버전 검사, lint, MVP readiness, Vitest, build/번들 크기, fmt, clippy, `cargo test --no-default-features`, `cargo-audit`, Playwright E2E)를 통과한 뒤에만 플랫폼 빌드를 시작합니다 (`needs: quality`).
 - 릴리스 바이너리는 가능한 한 코드 서명/공증을 적용하는 것을 권장합니다(플랫폼별 후속 작업).
 
 ### 2.10 로컬 데이터 위치
