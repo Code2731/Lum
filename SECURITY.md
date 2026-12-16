@@ -51,6 +51,8 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - **셸 명령 안전 게이트**: ReAct `shell`/`run_tests` 실행 전 `sandbox::verify_command_safety`가 명령을 검사합니다.
   - `Blocked`/`Dangerous` 등급은 자동 실행을 거부하고 사용자가 터미널에서 직접 실행하도록 안내합니다. `Safe`/`Warning`만 실행됩니다.
   - 공백 정규화 + `;`/`&&`/`||`/`|` 세그먼트 분해 후 구조적 검사: `rm` 플래그 재배열(`-fr`, `-r -f`, `--recursive --force`) 및 치명적 대상(`/`, `~`, `$HOME`, 시스템 디렉터리), fork bomb, 블록 디바이스 직접 쓰기, 원격 스크립트 파이프→셸(`curl | bash`, `bash <(curl ...)`), PowerShell 인코딩 실행(`-enc`)·루트 재귀 삭제, 시스템 전원 제어.
+- **보이스 훅 안전 게이트**: `LUM_VOICE_START_CMD`/`LUM_VOICE_STOP_CMD` 환경변수 명령도 `sandbox::verify_command_safety`를 통과해야 실행됩니다(`Blocked`/`Dangerous` 차단, `LUM_VOICE_ERROR::HOOK_COMMAND_BLOCKED::`).
+  - 스크립트 훅은 `~/.lum_whisper` **바로 아래의 실제 파일**만 허용합니다. 심볼릭 링크로 디렉터리 밖을 가리키거나 하위 디렉터리 파일을 실행하려 하면 거부합니다.
 - 모든 도구 실행은 사용자 승인 흐름을 전제로 하며, 실행 전 취소 플래그를 확인합니다.
 
 ### 2.3 MCP 최소 권한
@@ -169,7 +171,7 @@ LUM은 다음 위치에만 데이터를 저장합니다(모두 사용자 홈 디
 | 로컬 경로 노출 | `reveal-item-in-dir`은 경로 스코프가 없어 임의 경로를 탐색기에서 선택 가능(파일 실행 권한 아님) | Tauri 플러그인 스코프 지원 시 제한 |
 | GGUF/LoRA 파서 | mistralrs 등 서드파티 로더의 메모리 안전성에 의존 | 업스트림 추적 및 샌드박스 검토 |
 | 코드 서명 | 설치 파일이 OS 코드 서명/공증되지 않음(체크섬 `SHA256SUMS.txt`는 제공) | Windows/macOS 서명 자동화 |
-| 음성 훅 | `LUM_VOICE_*` 환경변수/스크립트가 로컬 명령을 실행 | 훅 서명/경로 검증 강화 |
+| 음성 훅 | `LUM_VOICE_*` 환경변수/스크립트가 로컬에서 실행됨(정적 안전 게이트로 `Blocked`/`Dangerous` 차단, 스크립트는 `~/.lum_whisper` 바로 아래로 제한) | 훅 서명/OS 샌드박스 검토 |
 | LAN 검색 | 사설 `/24` 대역에 probe를 보냄(사용자 트리거) | 범위/포트 설정 옵션 |
 
 ---
@@ -202,5 +204,6 @@ npm run audit:rust
 - `save_config_*` — 원자 저장/백업 복구
 - `react_agent_undo_*` — 백업/복원 정합성
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb 등)
+- `audio::tests` — 보이스 훅 env 명령 안전 게이트 및 스크립트 경로 경계(외부/하위/심볼릭 링크)
 - `markdownLinks.test.ts` — Markdown href 스킴 허용/차단(javascript:, data:, file:, 제어문자)
 - `src/securityConfig.test.ts` — CSP IPC 허용 + 외부 스크립트/스타일 origin 금지 + opener capability(http/https만, `open-path`/`opener:default` 금지)
