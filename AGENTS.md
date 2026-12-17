@@ -138,6 +138,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `capabilities/default.json`에서 프론트가 사용하지 않는 `dialog:allow-open`, `global-shortcut:default` 제거(파일 선택/전역 단축키는 Rust 백엔드 직접 호출).
   - `AIChatPanel`/`MarkdownViewerPanel` 외부 http(s) 링크 클릭 시 `preventDefault` 후 `openUrl`로 시스템 브라우저에 위임 — Tauri 웹뷰 내 이동 차단.
   - `securityConfig.test.ts` capability 가드 확장 + 링크 클릭 테스트에 `openUrl` 호출 검증 추가.
+- **Phase 174 — optional 의존성 advisory 호환 업데이트**:
+  - `Cargo.lock` 호환 갱신: `openssl` 0.10.82(`openssl-sys` 0.9.118), `quinn-proto` 0.11.19, `quinn-udp` 0.5.16, `webpki-root-certs` 1.0.12, `fastbloom` 0.17.0.
+  - `cargo-audit` 전체 lockfile advisory 47 → 30 (모두 `embedded-ai`/`local-ai` optional 전용). 기본 빌드 그래프 0건 유지, `audit:rust` 통과.
+  - 잔존 30건은 `quick-xml`/`zip`/`libsqlite3-sys`/`gix-features`/`zstd-safe`/`zstd-sys` — `mistralrs` 고정 rev·상위 major 제약으로 후속 처리.
 - **검증 기준**: `cargo test --no-default-features` 484 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands

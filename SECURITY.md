@@ -198,6 +198,7 @@ npm run audit:rust
 - `scripts/check-rust-audit.mjs`가 `cargo tree --no-default-features`에 실제로 포함된 패키지의 advisory만 검사합니다.
 - 현재 기본 빌드 그래프에서 허용 중인 advisory는 **0건**이며, 새 advisory가 추가되면 CI가 실패합니다. `src-tauri/audit-baseline.json`은 불가피한 예외를 사유와 함께 기록하는 기준선입니다.
 - `embedded-ai`/`local-ai` 같은 optional 기능을 활성화한 빌드는 별도로 `cargo audit --file src-tauri/Cargo.lock`을 확인하세요 (optional 기능 전용 의존성은 기본 그래프 감사 범위 밖).
+  - 2026-12-18 기준 전체 lockfile advisory 30건은 모두 optional 기능 전용 의존성(`quick-xml`, `zip`, `libsqlite3-sys`, `gix-features`, `zstd-safe`/`zstd-sys`)이며, `mistralrs` 고정 rev 및 상위 크레이트의 major 제약으로 잔존합니다. 기본 빌드 그래프는 0건입니다.
 
 주요 가드:
 - `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크
