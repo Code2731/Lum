@@ -79,5 +79,20 @@ describe("tauri capability permissions", () => {
     expect(serialized).not.toContain('"global-shortcut:');
     expect(serialized).not.toContain('"shell:');
     expect(serialized).not.toContain('"fs:');
+
+    expect(permissions).not.toContain("core:default");
+    const corePermissions = permissions
+      .filter((permission): permission is string => typeof permission === "string")
+      .filter((permission) => permission.startsWith("core:"))
+      .sort();
+    expect(corePermissions).toEqual([
+      "core:event:default",
+      "core:window:allow-close",
+      "core:window:allow-is-maximized",
+      "core:window:allow-minimize",
+      "core:window:allow-start-dragging",
+      "core:window:allow-start-resize-dragging",
+      "core:window:allow-toggle-maximize",
+    ]);
   });
 });

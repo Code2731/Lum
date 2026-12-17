@@ -142,6 +142,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `Cargo.lock` 호환 갱신: `openssl` 0.10.82(`openssl-sys` 0.9.118), `quinn-proto` 0.11.19, `quinn-udp` 0.5.16, `webpki-root-certs` 1.0.12, `fastbloom` 0.17.0.
   - `cargo-audit` 전체 lockfile advisory 47 → 30 (모두 `embedded-ai`/`local-ai` optional 전용). 기본 빌드 그래프 0건 유지, `audit:rust` 통과.
   - 잔존 30건은 `quick-xml`/`zip`/`libsqlite3-sys`/`gix-features`/`zstd-safe`/`zstd-sys` — `mistralrs` 고정 rev·상위 major 제약으로 후속 처리.
+- **Phase 175 — Tauri core capability 최소화·리사이즈 권한 복구**:
+  - `capabilities/default.json`: `core:default` 제거 → `core:event:default` + 실제 사용하는 window 명령 6개만 허용.
+  - 누락됐던 `core:window:allow-start-resize-dragging` 추가(창 가장자리 리사이즈), 미사용 `allow-set-focus` 제거.
+  - `securityConfig.test.ts`에 core 권한 정확 목록 회귀 가드 추가.
 - **검증 기준**: `cargo test --no-default-features` 484 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
