@@ -130,7 +130,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `LUM_VOICE_START_CMD`/`LUM_VOICE_STOP_CMD`(env 훅) 실행 전 `sandbox::verify_command_safety` 적용 — `Blocked`/`Dangerous`는 `LUM_VOICE_ERROR::HOOK_COMMAND_BLOCKED::`로 거부.
   - 스크립트 훅은 `~/.lum_whisper` 바로 아래 실제 파일만 허용(`validate_voice_hook_script_path_within`), 심볼릭 링크 탈출·하위 디렉터리·디렉터리 실행 거부. `resolve_voice_hook`과 `run_script_capture` 양쪽에서 검증.
   - `audio::tests` 3건 추가(env 차단 + 상태 롤백, stop env 차단, 스크립트 경로 경계/심볼릭 링크).
-- **검증 기준**: `cargo test --no-default-features` 483 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 172 — LAN LLM 검색 보안 강화**:
+  - `is_private_lan_ipv4`: RFC1918(`10/8`, `172.16/12`, `192.168/16`)만 스캔 허용 — 공인 IP/Loopback/Link-local/CGNAT 대역은 거부하고 감지 실패 시 명시적 오류.
+  - probe 클라이언트에 리다이렉트 금지(`Policy::none()`), `no_proxy()` 적용, 응답 본문 1MB 상한(`read_limited_body`).
+  - `lan_discovery` 단위 테스트 1건 추가(사설/비사설 경계).
+- **검증 기준**: `cargo test --no-default-features` 484 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 

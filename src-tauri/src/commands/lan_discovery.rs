@@ -24,6 +24,13 @@ use tokio::time::timeout;
 const TCP_TIMEOUT_MS: u64 = 250;
 const HTTP_TIMEOUT_MS: u64 = 1500;
 const CONCURRENCY: usize = 200;
+const MAX_PROBE_RESPONSE_BYTES: usize = 1024 * 1024;
+
+/// LAN 검색은 RFC1918 사설 IPv4 대역만 허용한다.
+/// 공인 IP가 잡힌 인터페이스나 예상치 못한 라우트에서 공개 `/24`를 스캔하지 않게 한다.
+fn is_private_lan_ipv4(ip: Ipv4Addr) -> bool {
+    ip.is_private()
+}
 
 // 알려진 LLM 추론 서버 디폴트 포트. 너무 늘리면 스캔 시간 ↑ + 오탐 ↑.
 // 새 후보 추가 시 1) 사용 빈도, 2) 시그니처가 명확한지(랜덤 HTTP 서버랑 안 헷갈림) 검토.
@@ -61,12 +68,34 @@ fn detect_local_subnet() -> Option<(Ipv4Addr, [u8; 3])> {
     socket.connect("8.8.8.8:80").ok()?;
     let local = socket.local_addr().ok()?.ip();
     if let IpAddr::V4(v4) = local {
+        if !is_private_lan_ipv4(v4) {
+            return None;
+        }
         let o = v4.octets();
         // 172.17.x.x 같은 Docker 브리지에 잡히는 환경 회피용은 일단 안 함 — 사용자 환경 다양.
         Some((v4, [o[0], o[1], o[2]]))
     } else {
         None
     }
+}
+
+/// 응답 본문을 상한 내에서만 읽는다 — 악성 LAN 호스트의 대용량 응답으로 메모리 소진 방지.
+async fn read_limited_body(res: reqwest::Response, limit: usize) -> Option<Vec<u8>> {
+    if let Some(len) = res.content_length() {
+        if len > limit as u64 {
+            return None;
+        }
+    }
+    let mut stream = res.bytes_stream();
+    let mut buf = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.ok()?;
+        if buf.len().saturating_add(chunk.len()) > limit {
+            return None;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Some(buf)
 }
 
 /// (ip, port) 하나에 대해 TCP probe + HTTP fingerprint. 실패 시 None.
@@ -100,7 +129,8 @@ async fn probe_one(
     if !res.status().is_success() {
         return None;
     }
-    let json: serde_json::Value = res.json().await.ok()?;
+    let body = read_limited_body(res, MAX_PROBE_RESPONSE_BYTES).await?;
+    let json: serde_json::Value = serde_json::from_slice(&body).ok()?;
 
     let models = extract_models(&json, kind)?;
     Some(DiscoveredServer {
@@ -142,7 +172,10 @@ fn extract_models(json: &serde_json::Value, kind: ServerKind) -> Option<Vec<Stri
 #[tauri::command]
 pub async fn discover_lan_llm_servers() -> Result<Vec<DiscoveredServer>> {
     let (own_ip, prefix) = detect_local_subnet().ok_or_else(|| {
-        LumError::Network("LAN IPv4 주소를 감지할 수 없습니다 (이더넷/Wi-Fi 연결 확인)".into())
+        LumError::Network(
+            "사설 IPv4 LAN 주소(10.x / 172.16-31.x / 192.168.x)를 감지할 수 없습니다 (이더넷/Wi-Fi 연결 확인)"
+                .into(),
+        )
     })?;
 
     // 타깃 빌드: subnet 1..=254 + 자기 자신은 127.0.0.1로 따로(원격 IP 자기 자신 probe는 무의미)
@@ -162,6 +195,10 @@ pub async fn discover_lan_llm_servers() -> Result<Vec<DiscoveredServer>> {
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(HTTP_TIMEOUT_MS))
+        // LAN 호스트가 클라우드 메타데이터 등 외부 주소로 리다이렉트하거나
+        // 시스템 프록시를 타지 않도록 로컬 GET으로 고정한다.
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -231,5 +268,32 @@ mod tests {
     fn detect_local_subnet_returns_some_when_online() {
         // 네트워크 환경에 의존하므로 결과 자체보다 "panic 없이 Option 반환" 확인.
         let _ = detect_local_subnet();
+    }
+
+    #[test]
+    fn private_lan_ipv4_대역만_스캔_대상으로_허용() {
+        for ip in [
+            Ipv4Addr::new(10, 0, 0, 1),
+            Ipv4Addr::new(10, 255, 255, 254),
+            Ipv4Addr::new(172, 16, 0, 1),
+            Ipv4Addr::new(172, 31, 255, 254),
+            Ipv4Addr::new(192, 168, 0, 1),
+            Ipv4Addr::new(192, 168, 255, 254),
+        ] {
+            assert!(is_private_lan_ipv4(ip), "사설 대역이어야 함: {ip}");
+        }
+
+        for ip in [
+            Ipv4Addr::new(8, 8, 8, 8),
+            Ipv4Addr::new(1, 1, 1, 1),
+            Ipv4Addr::new(172, 15, 0, 1),
+            Ipv4Addr::new(172, 32, 0, 1),
+            Ipv4Addr::new(192, 169, 0, 1),
+            Ipv4Addr::new(100, 64, 0, 1),
+            Ipv4Addr::new(127, 0, 0, 1),
+            Ipv4Addr::new(169, 254, 1, 1),
+        ] {
+            assert!(!is_private_lan_ipv4(ip), "사설 대역이 아니어야 함: {ip}");
+        }
     }
 }
