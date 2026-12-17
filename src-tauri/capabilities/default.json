@@ -18,8 +18,6 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-is-maximized",
-    "core:window:allow-set-focus",
-    "dialog:allow-open",
-    "global-shortcut:default"
+    "core:window:allow-set-focus"
   ]
 }

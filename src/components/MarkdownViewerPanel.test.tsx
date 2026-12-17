@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import MarkdownViewerPanel, { getMarkdownViewerFlowSummary } from "./MarkdownViewerPanel";
+
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: vi.fn().mockResolvedValue(undefined),
+}));
 
 type WriteSpy = ReturnType<typeof vi.fn>;
 type RestoreSpy = ReturnType<typeof vi.spyOn>;
@@ -147,5 +152,10 @@ describe("MarkdownViewerPanel", () => {
     expect(links.some((a) => (a.getAttribute("href") ?? "").startsWith("javascript:"))).toBe(false);
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByText("bad")).toBeInTheDocument();
+
+    vi.mocked(openUrl).mockClear();
+    expect(fireEvent.click(links[0])).toBe(false);
+    expect(openUrl).toHaveBeenCalledWith("https://example.com");
+    expect(openUrl).toHaveBeenCalledTimes(1);
   });
 });

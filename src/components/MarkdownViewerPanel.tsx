@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { classifyMarkdownHref } from "../utils/markdownLinks";
 import { Eye, FileText, FileWarning, X, Copy } from "lucide-react";
 import { SMALL_ICON_SIZE } from "../constants/ui";
@@ -172,6 +173,15 @@ const MarkdownViewerPanel: React.FC<Props> = ({ path, title, content, loading, e
                       className="text-cyan-300 underline underline-offset-2 hover:text-cyan-100"
                       target={isExternal ? "_blank" : undefined}
                       rel={isExternal ? "noopener noreferrer" : undefined}
+                      onClick={
+                        isExternal
+                          ? (event) => {
+                              // 외부 링크는 웹뷰 내 이동 대신 스코프 제한된 openUrl로 시스템 브라우저에 맡긴다.
+                              event.preventDefault();
+                              if (href) openUrl(href).catch(() => {});
+                            }
+                          : undefined
+                      }
                     >
                       {children}
                     </a>

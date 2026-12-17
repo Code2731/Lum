@@ -75,6 +75,8 @@ describe("tauri capability permissions", () => {
 
     const serialized = JSON.stringify(permissions);
     expect(serialized).not.toContain("opener:allow-open-path");
+    expect(serialized).not.toContain('"dialog:');
+    expect(serialized).not.toContain('"global-shortcut:');
     expect(serialized).not.toContain('"shell:');
     expect(serialized).not.toContain('"fs:');
   });

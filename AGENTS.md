@@ -134,6 +134,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `is_private_lan_ipv4`: RFC1918(`10/8`, `172.16/12`, `192.168/16`)만 스캔 허용 — 공인 IP/Loopback/Link-local/CGNAT 대역은 거부하고 감지 실패 시 명시적 오류.
   - probe 클라이언트에 리다이렉트 금지(`Policy::none()`), `no_proxy()` 적용, 응답 본문 1MB 상한(`read_limited_body`).
   - `lan_discovery` 단위 테스트 1건 추가(사설/비사설 경계).
+- **Phase 173 — Tauri 미사용 플러그인 권한 제거·Markdown 외부 링크 라우팅**:
+  - `capabilities/default.json`에서 프론트가 사용하지 않는 `dialog:allow-open`, `global-shortcut:default` 제거(파일 선택/전역 단축키는 Rust 백엔드 직접 호출).
+  - `AIChatPanel`/`MarkdownViewerPanel` 외부 http(s) 링크 클릭 시 `preventDefault` 후 `openUrl`로 시스템 브라우저에 위임 — Tauri 웹뷰 내 이동 차단.
+  - `securityConfig.test.ts` capability 가드 확장 + 링크 클릭 테스트에 `openUrl` 호출 검증 추가.
 - **검증 기준**: `cargo test --no-default-features` 484 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
