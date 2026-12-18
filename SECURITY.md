@@ -103,6 +103,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - 미사용·고장난 동적 UI 샌드박스 컴포넌트(`DynamicUIRenderer`)와 `@babel/standalone` 의존을 제거해 원격 스크립트 실행 경로를 없앴습니다.
 - AI 채팅·문서 Markdown은 원시 HTML을 실행하지 않으며(`react-markdown` 기본), 링크는 `classifyMarkdownHref`로 `http(s)`/`mailto`만 허용합니다. `javascript:`/`data:`/`file:`/제어문자 포함 href는 클릭 불가 텍스트로 렌더링합니다 (`src/utils/markdownLinks.ts`).
 - 외부 `http(s)` Markdown 링크 클릭은 기본 웹뷰 이동을 막고(`preventDefault`) 스코프 제한된 `openUrl`로 시스템 브라우저에 위임합니다.
+- Tauri `on_navigation` 가드(`navigation_guard`)가 앱 origin(`tauri://localhost`, `http(s)://tauri.localhost`) 외 페이지 이동을 차단합니다. 디버그 빌드에서만 Vite dev 서버(`http://127.0.0.1:1420`, `http://localhost:1420`)를 허용하며, 위험 스킴(`file:`, `javascript:`, `data:` 등)과 위장 호스트는 항상 거부합니다.
 - `src/securityConfig.test.ts`가 CSP의 IPC 허용과 외부 스크립트/스타일 origin 금지를 회귀 검증합니다.
 
 ### 2.9 업데이터
@@ -210,5 +211,6 @@ npm run audit:rust
 - `react_agent_undo_*` — 백업/복원 정합성
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb 등)
 - `audio::tests` — 보이스 훅 env 명령 안전 게이트 및 스크립트 경로 경계(외부/하위/심볼릭 링크)
+- `navigation_guard::tests` — 앱 origin만 허용, 디버그 dev 서버 한정, 외부/위장 호스트/위험 스킴 차단
 - `markdownLinks.test.ts` — Markdown href 스킴 허용/차단(javascript:, data:, file:, 제어문자)
 - `src/securityConfig.test.ts` — CSP IPC 허용 + 외부 스크립트/스타일 origin 금지 + opener capability(http/https만, `open-path`/`opener:default`/`dialog:`/`global-shortcut:`/`shell:`/`fs:` 금지) + `core:` 최소 권한 목록

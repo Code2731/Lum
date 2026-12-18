@@ -7,6 +7,7 @@ pub mod error;
 pub mod fs_atomic;
 pub mod mcp;
 pub mod memory;
+pub mod navigation_guard;
 pub mod path_guard;
 pub mod platform;
 pub mod sandbox;
@@ -61,6 +62,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(navigation_guard::init())
         .setup(|app| {
             // Phase 115 — Quake Mode: 글로벌 단축키로 윈도우 toggle + AI 바 자동 포커스.
             let quake = Shortcut::new(Some(QUAKE_MODS), Code::Space);

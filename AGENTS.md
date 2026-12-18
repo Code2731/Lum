@@ -146,7 +146,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `capabilities/default.json`: `core:default` 제거 → `core:event:default` + 실제 사용하는 window 명령 6개만 허용.
   - 누락됐던 `core:window:allow-start-resize-dragging` 추가(창 가장자리 리사이즈), 미사용 `allow-set-focus` 제거.
   - `securityConfig.test.ts`에 core 권한 정확 목록 회귀 가드 추가.
-- **검증 기준**: `cargo test --no-default-features` 484 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 176 — Tauri 웹뷰 내비게이션 가드**:
+  - `src-tauri/src/navigation_guard.rs` + `lib.rs` `.plugin(navigation_guard::init())` — `on_navigation`으로 앱 origin(`tauri://localhost`, `http(s)://tauri.localhost`) 외 웹뷰 이동 차단.
+  - 디버그 빌드에서만 Vite dev 서버(`http://127.0.0.1:1420`, `http://localhost:1420`) 허용(`cfg!(debug_assertions)`), `file:`/`javascript:`/`data:`/위장 호스트 거부.
+  - `navigation_guard::tests` 4건 추가(허용 origin, dev/prod 구분, 외부/위장 호스트, 위험 스킴).
+- **검증 기준**: `cargo test --no-default-features` 488 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 
