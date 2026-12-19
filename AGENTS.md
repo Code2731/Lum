@@ -153,7 +153,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 177 — ReAct 민감 파일 쓰기/삭제 차단**:
   - `validate_safe_path`에 `path_guard::is_sensitive_file` 검사 추가 — `.env*`(템플릿 제외), 키·인증서(`.pem`/`.key`/`.p12`/`.pfx`), `id_rsa`, `credentials*`, `.npmrc` 등은 `write_file`/`apply_patch`/`delete_file` 모두 거부.
   - `react_agent::tests` 3건 추가(경로 게이트 민감 파일/템플릿 허용, write 미생성, patch/delete 미변경).
-- **검증 기준**: `cargo test --no-default-features` 491 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 178 — AI HTTP 클라이언트 리다이렉트 차단(SSRF 우회 방지)**:
+  - `src-tauri/src/http_client.rs` — `ai_client_builder(timeout)`가 `redirect(Policy::none())`을 강제.
+  - AI 백엔드/임베딩 호출 클라이언트 26곳을 공용 빌더로 전환(`ai`, `ollama`, `xllm`, `rag`, `recall`, `history`, `skills`, `healing_dataset`, `agent`, `react_agent`, `git`)하고 `unload_xllm_model`에는 30초 타임아웃 추가.
+  - `http_client::tests` 1건 — 로컬 302 서버로 리다이렉트 미추적 검증.
+- **검증 기준**: `cargo test --no-default-features` 492 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 

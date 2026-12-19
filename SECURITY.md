@@ -80,6 +80,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - `http`/`https`만 허용 (파일·gopher 등 차단).
 - 클라우드 메타데이터/와일드카드 주소 차단: `169.254.169.254`, `metadata.google.internal`, `100.100.100.200`, `fd00:ec2::254`, `0.0.0.0`.
 - loopback/LAN 서버는 허용하되, 잘못된 URL은 기본값으로 폴백합니다.
+- 모든 AI 백엔드·임베딩 HTTP 클라이언트는 `http_client::ai_client_builder`를 사용해 리다이렉트를 따르지 않습니다(`redirect(Policy::none())`) — 초기 URL 검증 후 악성 백엔드가 302로 클라우드 메타데이터/내부 주소를 호출하게 하는 SSRF 우회를 차단합니다.
 - LAN LLM 검색은 사용자가 버튼을 눌렀을 때만 수행되며, 감지된 로컬 IPv4가 RFC1918 사설 대역(`10/8`, `172.16/12`, `192.168/16`)일 때만 해당 `/24`에 짧은 타임아웃으로 probe합니다. 공인 IP 인터페이스에서는 검색을 거부합니다.
   - probe 클라이언트는 리다이렉트를 따르지 않고(`Policy::none()`), 시스템 프록시를 무시하며(`no_proxy()`), 응답 본문을 1MB로 제한합니다 — 악성 LAN 호스트의 메타데이터 리다이렉트/대용량 응답 차단.
 
@@ -206,6 +207,7 @@ npm run audit:rust
 주요 가드:
 - `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크/민감 파일 쓰기·삭제 차단
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단
+- `http_client::tests` — AI 클라이언트가 302 리다이렉트를 추적하지 않음
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
 - `save_config_*` — 원자 저장/백업 복구

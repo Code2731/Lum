@@ -1301,8 +1301,7 @@ pub async fn check_xllm_status() -> Result<bool> {
     let config = load_config()?;
     let candidate_urls = config.xllm_url_candidates();
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(3))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(3))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -1323,8 +1322,7 @@ pub async fn list_xllm_models() -> Result<Vec<String>> {
     let candidate_urls = config.xllm_url_candidates();
     let xllm_api_key = config.xllm_api_key;
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(5))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -1621,8 +1619,7 @@ pub async fn generate_ai_command(
     context: String,
     image_data: Option<String>,
 ) -> Result<String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -1662,8 +1659,7 @@ pub async fn stream_ai_command(
     request_id: Option<String>,
     cancel_flag: tauri::State<'_, AiStreamCancel>,
 ) -> Result<String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -1970,8 +1966,7 @@ pub async fn verify_vision_goal(
     model: String,
     iteration: u32,
 ) -> Result<serde_json::Value> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(60))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -2036,8 +2031,7 @@ pub async fn explain_command(
 커맨드: {}",
         command
     );
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(30))
         .build()
         .unwrap_or_default();
     let mut last_error: Option<LumError> = None;

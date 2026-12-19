@@ -435,8 +435,7 @@ pub async fn find_relevant_skills(goal: &str, limit: usize) -> Vec<Skill> {
     #[cfg(not(test))]
     {
         let mut store = store;
-        let client = match reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(20))
+        let client = match crate::http_client::ai_client_builder(std::time::Duration::from_secs(20))
             .build()
         {
             Ok(c) => c,
@@ -614,8 +613,7 @@ pub async fn skill_import_url(url: String) -> Result<Skill> {
     // 메타데이터 엔드포인트/비 http(s) 스킴 차단(SSRF) — 저장 URL 검증과 동일 정책.
     let trimmed = crate::commands::config::validate_ai_base_url(&url).map_err(LumError::Config)?;
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(20))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 

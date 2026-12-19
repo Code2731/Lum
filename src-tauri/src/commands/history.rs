@@ -56,8 +56,7 @@ pub async fn add_history_entry(
     if command.trim().is_empty() {
         return Ok(());
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(30))
         .build()
         .unwrap_or_default();
     let base_url = load_config()
@@ -100,8 +99,7 @@ pub async fn search_history(
 ) -> Result<Vec<HistoryEntry>, String> {
     let requested_backend = recall_backend::load_requested_backend_key();
     let vector_backend = recall_backend::resolve_backend(requested_backend.as_deref());
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(30))
         .build()
         .unwrap_or_default();
     let base_url = load_config()

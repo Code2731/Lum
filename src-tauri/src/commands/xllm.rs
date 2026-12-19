@@ -193,8 +193,7 @@ pub async fn get_xllm_model_info() -> Result<XllmModelInfo> {
         });
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(5))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -213,8 +212,7 @@ pub async fn switch_xllm_model(
 ) -> Result<String> {
     let config = load_config()?;
     let base_urls = config.xllm_url_candidates();
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(300)) // 큰 모델은 3~5분 소요
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(300)) // 큰 모델은 3~5분 소요
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -315,7 +313,9 @@ pub async fn switch_xllm_model(
 pub async fn unload_xllm_model() -> Result<String> {
     let config = load_config()?;
     let base_urls = config.xllm_url_candidates();
-    let client = reqwest::Client::new();
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| LumError::Network(e.to_string()))?;
     let _resp = post_xllm_with_candidates(
         &client,
         &base_urls,

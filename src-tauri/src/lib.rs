@@ -5,6 +5,7 @@ pub mod commands;
 pub mod desktop;
 pub mod error;
 pub mod fs_atomic;
+pub mod http_client;
 pub mod mcp;
 pub mod memory;
 pub mod navigation_guard;

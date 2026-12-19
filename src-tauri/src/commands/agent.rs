@@ -115,8 +115,7 @@ pub async fn agent_plan(
     );
 
     // 30초 타임아웃 클라이언트
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -182,8 +181,7 @@ JSON만 출력 (마크다운 없이):"
     );
 
     // 30초 타임아웃 클라이언트
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 

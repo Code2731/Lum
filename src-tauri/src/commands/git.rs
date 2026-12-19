@@ -53,8 +53,7 @@ pub async fn generate_commit_message(
         diff_ctx
     );
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(120))
         .build()
         .unwrap_or_default();
     let msg = call_xllm_observed(&client, &model, &prompt, Some(&app)).await?;
@@ -130,8 +129,7 @@ risk 기준:\n\
         diff_ctx
     );
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(120))
         .build()
         .unwrap_or_default();
     let raw = call_xllm_observed(&client, &model, &prompt, Some(&app)).await?;

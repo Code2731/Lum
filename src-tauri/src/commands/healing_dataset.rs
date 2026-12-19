@@ -59,8 +59,7 @@ async fn analyze_failure_reason(
     let prompt = format!(
         "다음 자동치유 제안이 왜 부적절한지 한 줄(최대 60자)로만 답하세요. 분석 외 다른 텍스트 출력 금지.\n\n에러:\n{error_t}\n\n잘못된 제안:\n{suggestion_t}\n\n이유:"
     );
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(8))
         .build()
         .ok()?;
     let result = tokio::time::timeout(
@@ -123,8 +122,7 @@ pub async fn record_healing_decision(
 
     // Phase 118 embedding + Phase 122 reject reason을 병렬로 호출(둘 다 네트워크 호출이라
     // 직렬 실행 시 wall time 두 배). 둘 다 best-effort — 실패해도 record는 저장.
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(10))
         .build()
         .ok();
     let embed_text = format!("{} {}", error.trim(), suggestion.trim());

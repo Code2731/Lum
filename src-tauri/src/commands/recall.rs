@@ -127,8 +127,7 @@ pub async fn recall_search(
     let requested_backend = recall_backend::load_requested_backend_key();
     let vector_backend = recall_backend::resolve_backend(requested_backend.as_deref());
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 

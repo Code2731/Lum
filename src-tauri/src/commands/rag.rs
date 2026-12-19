@@ -473,8 +473,7 @@ fn rank_search_results(
 
 #[tauri::command]
 fn rag_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+    crate::http_client::ai_client_builder(Duration::from_secs(30))
         .build()
         .unwrap_or_default()
 }

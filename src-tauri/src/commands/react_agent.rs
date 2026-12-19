@@ -3909,8 +3909,7 @@ pub async fn react_agent_run(
         }
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 

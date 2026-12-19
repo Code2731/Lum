@@ -16,8 +16,7 @@ const CONNECT_CANCEL_POLL_MS: u64 = 60;
 pub async fn check_ollama_status() -> Result<bool> {
     let config = load_config()?;
     let url = format!("{}/api/version", config.ollama_url());
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(3))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(3))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
     Ok(client
@@ -33,8 +32,7 @@ pub async fn check_ollama_status() -> Result<bool> {
 pub async fn list_ollama_models() -> Result<Vec<String>> {
     let config = load_config()?;
     let url = format!("{}/api/tags", config.ollama_url());
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(5))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -75,8 +73,7 @@ pub async fn ollama_stream(
         "stream": true,
     });
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -171,8 +168,7 @@ pub async fn ollama_once(prompt: &str, model: &str, base_url: &str) -> Result<St
         "stream": false,
     });
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+    let client = crate::http_client::ai_client_builder(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
