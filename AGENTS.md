@@ -150,7 +150,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `src-tauri/src/navigation_guard.rs` + `lib.rs` `.plugin(navigation_guard::init())` — `on_navigation`으로 앱 origin(`tauri://localhost`, `http(s)://tauri.localhost`) 외 웹뷰 이동 차단.
   - 디버그 빌드에서만 Vite dev 서버(`http://127.0.0.1:1420`, `http://localhost:1420`) 허용(`cfg!(debug_assertions)`), `file:`/`javascript:`/`data:`/위장 호스트 거부.
   - `navigation_guard::tests` 4건 추가(허용 origin, dev/prod 구분, 외부/위장 호스트, 위험 스킴).
-- **검증 기준**: `cargo test --no-default-features` 488 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 177 — ReAct 민감 파일 쓰기/삭제 차단**:
+  - `validate_safe_path`에 `path_guard::is_sensitive_file` 검사 추가 — `.env*`(템플릿 제외), 키·인증서(`.pem`/`.key`/`.p12`/`.pfx`), `id_rsa`, `credentials*`, `.npmrc` 등은 `write_file`/`apply_patch`/`delete_file` 모두 거부.
+  - `react_agent::tests` 3건 추가(경로 게이트 민감 파일/템플릿 허용, write 미생성, patch/delete 미변경).
+- **검증 기준**: `cargo test --no-default-features` 491 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 

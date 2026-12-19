@@ -3056,6 +3056,14 @@ fn validate_safe_path(path: &str, cwd: &str) -> std::result::Result<PathBuf, Str
             return Err(format!("LUM 내부 데이터 경로는 수정 금지: {}", first_str));
         }
     }
+
+    // read_file과 동일하게 민감 파일(.env·키·자격증명)은 쓰기/패치/삭제도 차단.
+    let name = file_name.to_string_lossy();
+    if crate::path_guard::is_sensitive_file(&name) {
+        return Err(format!(
+            "민감한 파일(키/자격증명/환경변수)은 ReAct 쓰기/삭제 도구로 수정할 수 없습니다: {name}"
+        ));
+    }
     Ok(abs)
 }
 
@@ -6128,6 +6136,65 @@ fn sample() {}
         std::fs::write(td.path().join(".git"), "gitdir: dummy").unwrap();
         assert!(validate_safe_path(".GIT", &td.cwd()).is_err());
         assert!(validate_safe_path(".LUM_config.json", &td.cwd()).is_err());
+    }
+
+    #[test]
+    fn validate_safe_path_민감_파일_수정_거부() {
+        let td = TempDir::new("sensitive_guard");
+        std::fs::create_dir_all(td.path().join("src")).unwrap();
+
+        for path in [
+            ".env",
+            ".env.local",
+            ".ENV.production",
+            "id_rsa",
+            "server.pem",
+            "src/credentials.json",
+            "src/private.key",
+        ] {
+            let err = validate_safe_path(path, &td.cwd())
+                .expect_err(&format!("민감 파일은 거부되어야 함: {path}"));
+            assert!(err.contains("민감한 파일"), "{path}: {err}");
+        }
+
+        assert!(validate_safe_path(".env.example", &td.cwd()).is_ok());
+        assert!(validate_safe_path("src/lib.rs", &td.cwd()).is_ok());
+    }
+
+    #[test]
+    fn write_file_도구_민감_파일은_생성하지_않는다() {
+        let td = TempDir::new("sensitive_write");
+        let blocked = write_file_tool(
+            &serde_json::json!({"path": ".env", "content": "SECRET=1"}),
+            &td.cwd(),
+        );
+        assert!(blocked.contains("민감한 파일"), "{blocked}");
+        assert!(!td.path().join(".env").exists());
+
+        let allowed = write_file_tool(
+            &serde_json::json!({"path": ".env.example", "content": "SECRET="}),
+            &td.cwd(),
+        );
+        assert!(allowed.contains("쓰기 성공"), "{allowed}");
+        assert!(td.path().join(".env.example").exists());
+    }
+
+    #[test]
+    fn patch_delete_도구_민감_파일은_변경하지_않는다() {
+        let td = TempDir::new("sensitive_patch_delete");
+        let env_path = td.path().join(".env");
+        std::fs::write(&env_path, "SECRET=before").unwrap();
+
+        let patched = apply_patch_tool(
+            &serde_json::json!({"path": ".env", "search": "before", "replace": "after"}),
+            &td.cwd(),
+        );
+        assert!(patched.contains("민감한 파일"), "{patched}");
+        assert_eq!(std::fs::read_to_string(&env_path).unwrap(), "SECRET=before");
+
+        let deleted = delete_file_tool(&serde_json::json!({"path": ".env"}), &td.cwd());
+        assert!(deleted.contains("민감한 파일"), "{deleted}");
+        assert!(env_path.exists());
     }
 
     #[test]

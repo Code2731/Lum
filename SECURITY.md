@@ -38,6 +38,7 @@ AI 에이전트(ReAct)의 쓰기 도구는 `validate_safe_path`를 단일 게이
 - 신규 파일도 검증되도록 **부모 디렉터리만** canonicalize하고 파일명은 그대로 결합.
 - 마지막 컴포넌트가 심볼릭 링크면 거부 — 링크를 통한 외부 쓰기 차단.
 - 금지 prefix: `.git`, `node_modules`, `target`, `dist`, `build` 및 `.lum_*` 내부 데이터 경로.
+- 민감 파일(`.env`, `.env.*`, `id_rsa`, `*.pem`/`*.key`/`*.p12`/`*.pfx`, `credentials*`, `.npmrc` 등)은 `read_file`뿐 아니라 **쓰기/패치/삭제 도구도 거부**합니다(`path_guard::is_sensitive_file`). `.env.example`/`.env.sample`/`.env.template` 템플릿은 허용됩니다.
 - 공용 가드(`src-tauri/src/path_guard.rs`)는 읽기 컨텍스트·MCP·SSH 등 다른 경로에도 동일한 경계를 적용합니다.
 
 RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일을 제외하고 파일당 2MB 상한을 둡니다.
@@ -203,7 +204,7 @@ npm run audit:rust
   - 2026-12-18 기준 전체 lockfile advisory 30건은 모두 optional 기능 전용 의존성(`quick-xml`, `zip`, `libsqlite3-sys`, `gix-features`, `zstd-safe`/`zstd-sys`)이며, `mistralrs` 고정 rev 및 상위 크레이트의 major 제약으로 잔존합니다. 기본 빌드 그래프는 0건입니다.
 
 주요 가드:
-- `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크
+- `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크/민감 파일 쓰기·삭제 차단
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
