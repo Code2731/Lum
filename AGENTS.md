@@ -157,7 +157,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `src-tauri/src/http_client.rs` — `ai_client_builder(timeout)`가 `redirect(Policy::none())`을 강제.
   - AI 백엔드/임베딩 호출 클라이언트 26곳을 공용 빌더로 전환(`ai`, `ollama`, `xllm`, `rag`, `recall`, `history`, `skills`, `healing_dataset`, `agent`, `react_agent`, `git`)하고 `unload_xllm_model`에는 30초 타임아웃 추가.
   - `http_client::tests` 1건 — 로컬 302 서버로 리다이렉트 미추적 검증.
-- **검증 기준**: `cargo test --no-default-features` 492 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 179 — 테스트 명령 안전 게이트**:
+  - `commands/test_runner.rs`: `validate_test_command` 추가 — `sandbox::verify_command_safety`의 `Blocked`/`Dangerous`는 `LumError::Security`로 거부.
+  - `package.json`의 `scripts.test`가 위험 명령이면 `detect_test_command`가 `None` 반환(에이전트 자동 테스트 실행 차단), 사용자 지정 `run_tests` 명령도 실행 전 검증.
+  - `test_runner::tests` 3건 추가(악성 test 스크립트 2종, 허용/차단 헬퍼, 위험 커스텀 명령 거부).
+- **검증 기준**: `cargo test --no-default-features` 495 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 
