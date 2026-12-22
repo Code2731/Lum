@@ -91,6 +91,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - 임시 파일에 쓰고 `fsync` 후 `rename`으로 교체 — 부분 기록/손상 방지.
 - Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
 - Healing dataset append/export와 ReAct 백업도 Unix에서 `0600` 파일·`0700` 디렉터리로 제한합니다. export와 백업 manifest는 `atomic_write`를 사용합니다.
+- 음성 녹음 데이터도 Unix에서 `~/.lum_whisper`·`recordings` 디렉터리를 `0700`, 녹음 WAV와 기본 훅 템플릿 파일을 `0600`으로 생성합니다.
 - 설정 파일 손상 시 `.bak` 백업으로 복구합니다.
 
 ### 2.7 ReAct 변경 백업·되돌리기

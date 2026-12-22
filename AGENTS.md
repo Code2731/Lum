@@ -170,6 +170,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `healing_dataset`: append 파일을 생성 시 0600으로 열고 기존 파일 권한 보정, export를 `atomic_write_str`로 전환.
   - ReAct 백업 루트·run 디렉터리 0700, 백업 사본 파일 0600 적용.
   - `fs_atomic::tests` 1건 추가(크로스 플랫폼 생성 + Unix 권한 검증).
+- **Phase 182 — 음성 녹음 파일 권한 강화**:
+  - `~/.lum_whisper`·`recordings`를 `ensure_private_dir`(Unix 0700)로 생성.
+  - 녹음 WAV를 `OpenOptionsExt::mode(0o600)`로 생성 시점부터 0600, 기본 훅 템플릿은 `atomic_write_str`로 생성.
+  - 기존 WAV 테스트에 Unix 0600/0700 권한 검증 추가.
 - **검증 기준**: `cargo test --no-default-features` 496 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands

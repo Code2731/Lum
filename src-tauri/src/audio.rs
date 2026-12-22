@@ -789,8 +789,14 @@ fn write_native_wav(capture: CapturedVoiceSamples) -> Result<PathBuf, String> {
             "마이크에서 음성을 받지 못했습니다. 권한과 입력 장치를 확인하세요.",
         ));
     }
+    crate::fs_atomic::ensure_private_dir(&voice_hook_base_dir()).map_err(|e| {
+        voice_error(
+            "RECORDING_DIR_CREATE_FAILED",
+            format!("음성 녹음 폴더 생성 실패: {e}"),
+        )
+    })?;
     let dir = voice_recordings_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| {
+    crate::fs_atomic::ensure_private_dir(&dir).map_err(|e| {
         voice_error(
             "RECORDING_DIR_CREATE_FAILED",
             format!("음성 녹음 폴더 생성 실패: {e}"),
@@ -803,7 +809,18 @@ fn write_native_wav(capture: CapturedVoiceSamples) -> Result<PathBuf, String> {
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
     };
-    let mut writer = hound::WavWriter::create(&path, spec)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // 녹음 WAV는 생성 시점부터 소유자 전용 0600.
+        options.mode(0o600);
+    }
+    let file = options
+        .open(&path)
+        .map_err(|e| voice_error("WAV_WRITE_FAILED", format!("음성 WAV 파일 생성 실패: {e}")))?;
+    let mut writer = hound::WavWriter::new(file, spec)
         .map_err(|e| voice_error("WAV_WRITE_FAILED", format!("음성 WAV 파일 생성 실패: {e}")))?;
     for sample in samples {
         writer
@@ -1431,14 +1448,14 @@ pub fn create_default_voice_hook_files() -> Result<VoiceHookTemplateCreateResult
             continue;
         }
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
+            crate::fs_atomic::ensure_private_dir(parent).map_err(|e| {
                 voice_error(
                     "HOOK_TEMPLATE_CREATE_FAILED",
                     format!("음성 훅 디렉터리 생성 실패: {e}"),
                 )
             })?;
         }
-        std::fs::write(&path, voice_hook_template(kind)).map_err(|e| {
+        crate::fs_atomic::atomic_write_str(&path, voice_hook_template(kind)).map_err(|e| {
             voice_error(
                 "HOOK_TEMPLATE_CREATE_FAILED",
                 format!("음성 훅 템플릿 생성 실패: {e}"),
@@ -1607,6 +1624,19 @@ mod tests {
         assert_eq!(reader.spec().bits_per_sample, 16);
         assert_eq!(reader.into_samples::<i16>().count(), 3);
 
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            let dir = path.parent().unwrap();
+            assert_eq!(
+                std::fs::metadata(dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
         let _ = std::fs::remove_file(path);
         restore_home(old_home);
     }
