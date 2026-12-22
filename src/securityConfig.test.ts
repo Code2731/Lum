@@ -71,7 +71,7 @@ describe("tauri capability permissions", () => {
       .map((entry) => entry.url)
       .filter((url): url is string => typeof url === "string")
       .sort();
-    expect(allowedUrls).toEqual(["http://*", "https://*"]);
+    expect(allowedUrls).toEqual(["http://*", "https://*", "mailto:*"]);
 
     const serialized = JSON.stringify(permissions);
     expect(serialized).not.toContain("opener:allow-open-path");

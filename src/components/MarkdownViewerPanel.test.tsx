@@ -156,6 +156,8 @@ describe("MarkdownViewerPanel", () => {
     vi.mocked(openUrl).mockClear();
     expect(fireEvent.click(links[0])).toBe(false);
     expect(openUrl).toHaveBeenCalledWith("https://example.com");
-    expect(openUrl).toHaveBeenCalledTimes(1);
+    expect(fireEvent.click(links[1])).toBe(false);
+    expect(openUrl).toHaveBeenCalledWith("mailto:user@example.com");
+    expect(openUrl).toHaveBeenCalledTimes(2);
   });
 });

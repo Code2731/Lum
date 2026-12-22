@@ -161,6 +161,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `commands/test_runner.rs`: `validate_test_command` 추가 — `sandbox::verify_command_safety`의 `Blocked`/`Dangerous`는 `LumError::Security`로 거부.
   - `package.json`의 `scripts.test`가 위험 명령이면 `detect_test_command`가 `None` 반환(에이전트 자동 테스트 실행 차단), 사용자 지정 `run_tests` 명령도 실행 전 검증.
   - `test_runner::tests` 3건 추가(악성 test 스크립트 2종, 허용/차단 헬퍼, 위험 커스텀 명령 거부).
+- **Phase 180 — Markdown mailto 링크 라우팅 정합성**:
+  - `capabilities/default.json` open-url 스코프에 `mailto:*` 명시 허용(`tel:`/`open-path`는 계속 불허).
+  - `AIChatPanel`/`MarkdownViewerPanel`에서 `mailto:` 링크도 `preventDefault` 후 `openUrl`로 라우팅 — navigation guard와 충돌하지 않도록 정리.
+  - 링크 테스트에 `mailto:` 클릭 `openUrl` 호출 검증 추가.
 - **검증 기준**: `cargo test --no-default-features` 495 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
