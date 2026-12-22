@@ -357,7 +357,8 @@ pub async fn apply_edit_block(
         std::fs::create_dir_all(parent)
             .map_err(|e| LumError::Io(format!("디렉토리 생성 실패: {}", e)))?;
     }
-    std::fs::write(&target, new_content).map_err(|e| LumError::Io(e.to_string()))?;
+    crate::fs_atomic::atomic_write_preserve_permissions(&target, new_content.as_bytes())
+        .map_err(|e| LumError::Io(e.to_string()))?;
 
     Ok(ApplyResult {
         file,

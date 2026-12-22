@@ -46,6 +46,37 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// 기존 파일 권한을 보존(신규 파일은 Unix 0600)하며 원자 교체.
+/// 워크스페이스 소스 편집에 사용해 쓰기 도중 크래시로 파일이 잘리지 않게 한다.
+pub fn atomic_write_preserve_permissions(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let existing_permissions = std::fs::metadata(path).ok().map(|m| m.permissions());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = temp_path(path);
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let perms =
+                existing_permissions.unwrap_or_else(|| std::fs::Permissions::from_mode(0o600));
+            let _ = file.set_permissions(perms);
+        }
+        file.write_all(data)?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// 문자열 편의 버전.
 pub fn atomic_write_str(path: &Path, data: &str) -> std::io::Result<()> {
     atomic_write(path, data.as_bytes())
@@ -115,6 +146,41 @@ mod tests {
         let path = dir.join("nested").join("a.json");
         atomic_write_str(&path, "x").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "x");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_write_preserve_permissions_기존_권한_보존() {
+        let dir = temp_dir("preserve");
+        let path = dir.join("lib.rs");
+        std::fs::write(&path, "old").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        }
+        atomic_write_preserve_permissions(&path, b"new").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o640
+            );
+        }
+
+        let new_file = dir.join("created.rs");
+        atomic_write_preserve_permissions(&new_file, b"fresh").unwrap();
+        assert_eq!(std::fs::read_to_string(&new_file).unwrap(), "fresh");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&new_file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

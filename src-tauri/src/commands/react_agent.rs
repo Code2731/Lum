@@ -3661,7 +3661,7 @@ fn write_file_tool(args: &serde_json::Value, cwd: &str) -> String {
     if let Err(e) = track_pre_write(&abs) {
         return format!("백업 준비 실패: {e}");
     }
-    match std::fs::write(&abs, &content) {
+    match crate::fs_atomic::atomic_write_preserve_permissions(&abs, content.as_bytes()) {
         Ok(()) => format!("쓰기 성공: {} ({} bytes)", abs.display(), content.len()),
         Err(e) => format!("쓰기 실패: {e}"),
     }
@@ -3716,7 +3716,7 @@ fn apply_patch_tool(args: &serde_json::Value, cwd: &str) -> String {
     if let Err(e) = track_pre_write(&abs) {
         return format!("백업 준비 실패: {e}");
     }
-    match std::fs::write(&abs, &new_content) {
+    match crate::fs_atomic::atomic_write_preserve_permissions(&abs, new_content.as_bytes()) {
         Ok(()) => format!(
             "패치 적용 성공: {} (-{} +{} bytes)",
             abs.display(),

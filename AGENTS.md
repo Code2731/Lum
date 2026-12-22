@@ -177,7 +177,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 183 — 누락 저장소 원자 쓰기·비공개 권한**:
   - `mcp.rs`(`~/.lum_mcp.json`, MCP 환경 토큰 포함), `skills.rs`(`~/.lum_skills.json`), `ssh_profiles.rs`(`~/.lum_ssh_profiles.json`)의 `std::fs::write`를 `fs_atomic::atomic_write_str`로 전환.
   - `lora_forge` 실행 디렉터리(`~/.lum_lora_runs`, `<id>/`) 0700 및 `config.yaml` 원자 0600 쓰기.
-- **검증 기준**: `cargo test --no-default-features` 496 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 184 — 워크스페이스 편집 원자 쓰기**:
+  - `fs_atomic::atomic_write_preserve_permissions` 추가 — 기존 파일 권한 보존(신규 파일 Unix 0600), temp+fsync+rename.
+  - `edit_apply::apply_edit_block`과 ReAct `write_file`/`apply_patch`의 `std::fs::write`를 해당 헬퍼로 전환.
+  - `fs_atomic::tests` 1건 추가(기존 0640 권한 보존·신규 0600 검증).
+- **검증 기준**: `cargo test --no-default-features` 497 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 

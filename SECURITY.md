@@ -90,6 +90,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - 설정·메모리·히스토리·LoRA·RAG·세션·워크스페이스·스크립트 저장은 `src-tauri/src/fs_atomic.rs`를 사용합니다.
 - 임시 파일에 쓰고 `fsync` 후 `rename`으로 교체 — 부분 기록/손상 방지.
 - `~/.lum_mcp.json`(MCP 환경 토큰 포함 가능), `~/.lum_skills.json`, `~/.lum_ssh_profiles.json`도 `atomic_write`로 저장하고, LoRA 실행 디렉터리·`config.yaml`은 Unix 0700/0600을 적용합니다.
+- 워크스페이스 소스 편집(`edit_apply`, ReAct `write_file`/`apply_patch`)도 `atomic_write_preserve_permissions`로 원자 교체합니다 — 기존 파일 권한은 보존하고, 신규 파일은 Unix 0600으로 생성합니다.
 - Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
 - Healing dataset append/export와 ReAct 백업도 Unix에서 `0600` 파일·`0700` 디렉터리로 제한합니다. export와 백업 manifest는 `atomic_write`를 사용합니다.
 - 음성 녹음 데이터도 Unix에서 `~/.lum_whisper`·`recordings` 디렉터리를 `0700`, 녹음 WAV와 기본 훅 템플릿 파일을 `0600`으로 생성합니다.
