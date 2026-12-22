@@ -88,7 +88,7 @@ fn load_config() -> McpConfig {
 
 fn save_config(cfg: &McpConfig) -> Result<(), String> {
     let json = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-    std::fs::write(config_path(), json).map_err(|e| e.to_string())
+    crate::fs_atomic::atomic_write_str(&config_path(), &json).map_err(|e| e.to_string())
 }
 
 fn find_server_spec(name: &str) -> Result<McpServerSpec, String> {

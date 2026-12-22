@@ -174,6 +174,9 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `~/.lum_whisper`·`recordings`를 `ensure_private_dir`(Unix 0700)로 생성.
   - 녹음 WAV를 `OpenOptionsExt::mode(0o600)`로 생성 시점부터 0600, 기본 훅 템플릿은 `atomic_write_str`로 생성.
   - 기존 WAV 테스트에 Unix 0600/0700 권한 검증 추가.
+- **Phase 183 — 누락 저장소 원자 쓰기·비공개 권한**:
+  - `mcp.rs`(`~/.lum_mcp.json`, MCP 환경 토큰 포함), `skills.rs`(`~/.lum_skills.json`), `ssh_profiles.rs`(`~/.lum_ssh_profiles.json`)의 `std::fs::write`를 `fs_atomic::atomic_write_str`로 전환.
+  - `lora_forge` 실행 디렉터리(`~/.lum_lora_runs`, `<id>/`) 0700 및 `config.yaml` 원자 0600 쓰기.
 - **검증 기준**: `cargo test --no-default-features` 496 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands

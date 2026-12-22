@@ -308,10 +308,10 @@ async fn start_internal(
     }
 
     let id = make_run_id();
-    std::fs::create_dir_all(runs_dir())
+    crate::fs_atomic::ensure_private_dir(&runs_dir())
         .map_err(|e| LumError::Io(format!("runs 디렉터리 생성 실패: {e}")))?;
     let output_dir = runs_dir().join(&id);
-    std::fs::create_dir_all(&output_dir)
+    crate::fs_atomic::ensure_private_dir(&output_dir)
         .map_err(|e| LumError::Io(format!("output_dir 생성 실패: {e}")))?;
 
     let run = ForgeRun {
@@ -375,7 +375,7 @@ fn build_command(run: &ForgeRun) -> Result<TokioCommand> {
         }
         "axolotl" => {
             let yaml_path = std::path::Path::new(&run.output_dir).join("config.yaml");
-            std::fs::write(&yaml_path, build_axolotl_yaml(run))
+            crate::fs_atomic::atomic_write_str(&yaml_path, &build_axolotl_yaml(run))
                 .map_err(|e| LumError::Io(format!("axolotl config.yaml 쓰기 실패: {e}")))?;
             cmd.args(["-m", "axolotl.cli.train", &yaml_path.to_string_lossy()]);
         }

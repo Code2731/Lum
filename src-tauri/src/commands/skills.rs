@@ -95,7 +95,8 @@ fn load_store() -> Result<SkillStore> {
 
 fn write_store(store: &SkillStore) -> Result<()> {
     let json = serde_json::to_string_pretty(store).map_err(|e| LumError::Config(e.to_string()))?;
-    std::fs::write(skills_path(), json).map_err(|e| LumError::Io(e.to_string()))?;
+    crate::fs_atomic::atomic_write_str(&skills_path(), &json)
+        .map_err(|e| LumError::Io(e.to_string()))?;
     *lock_cache() = Some(store.clone());
     Ok(())
 }
