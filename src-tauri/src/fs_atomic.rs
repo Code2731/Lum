@@ -51,6 +51,29 @@ pub fn atomic_write_str(path: &Path, data: &str) -> std::io::Result<()> {
     atomic_write(path, data.as_bytes())
 }
 
+/// 디렉터리를 생성하고 Unix에서는 소유자 전용(0700)으로 제한한다.
+pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// 파일 권한을 Unix에서 소유자 전용(0600)으로 제한한다. Windows에서는 no-op.
+pub fn restrict_file_permissions(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +115,36 @@ mod tests {
         let path = dir.join("nested").join("a.json");
         atomic_write_str(&path, "x").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "x");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn private_헬퍼가_디렉터리와_파일을_생성한다() {
+        let dir = temp_dir("private");
+        let secret_dir = dir.join("secret");
+        ensure_private_dir(&secret_dir).unwrap();
+        let file = secret_dir.join("backup.txt");
+        std::fs::write(&file, "secret").unwrap();
+        restrict_file_permissions(&file).unwrap();
+        let atomic = secret_dir.join("atomic.json");
+        atomic_write_str(&atomic, "{}").unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&secret_dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(
+                std::fs::metadata(&atomic).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

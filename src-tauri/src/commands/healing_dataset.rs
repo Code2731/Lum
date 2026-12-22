@@ -159,11 +159,20 @@ pub async fn record_healing_decision(
         failure_reason,
     };
     let line = serde_json::to_string(&rec).map_err(|e| LumError::Io(e.to_string()))?;
-    let mut f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dataset_path())
+    let path = dataset_path();
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // 신규 생성 시부터 소유자 전용 0600.
+        options.mode(0o600);
+    }
+    let mut f = options
+        .open(&path)
         .map_err(|e| LumError::Io(format!("dataset 파일 열기 실패: {e}")))?;
+    // 기존 파일에 느슨한 권한이 있으면 보정한다.
+    let _ = crate::fs_atomic::restrict_file_permissions(&path);
     writeln!(f, "{line}").map_err(|e| LumError::Io(e.to_string()))?;
 
     // Phase 120: approve 시 자동 학습 루프 트리거. fire-and-forget — 호출자 영향 없음.
@@ -327,7 +336,8 @@ pub fn export_healing_dataset(
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| default_export_path(&format));
-    std::fs::write(&path, buf).map_err(|e| LumError::Io(format!("export 쓰기 실패: {e}")))?;
+    crate::fs_atomic::atomic_write_str(&path, &buf)
+        .map_err(|e| LumError::Io(format!("export 쓰기 실패: {e}")))?;
     Ok((count, path.to_string_lossy().to_string()))
 }
 

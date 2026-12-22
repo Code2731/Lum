@@ -3150,7 +3150,7 @@ fn prune_react_backup_runs(root: &Path, keep: usize) {
 /// 쓰기 가능한 루트에 새 run 디렉터리를 만들고 오래된 run을 정리한다.
 fn create_react_backup_run_dir(cwd: &Path) -> Option<PathBuf> {
     for root in react_backup_dir(cwd) {
-        if std::fs::create_dir_all(&root).is_err() {
+        if crate::fs_atomic::ensure_private_dir(&root).is_err() {
             continue;
         }
         if !backup_dir_is_writable(&root) {
@@ -3158,7 +3158,7 @@ fn create_react_backup_run_dir(cwd: &Path) -> Option<PathBuf> {
         }
         let seq = BACKUP_RUN_SEQ.fetch_add(1, Ordering::Relaxed);
         let run_dir = root.join(format!("run-{}-{seq}", now_ms()));
-        if std::fs::create_dir_all(&run_dir).is_err() {
+        if crate::fs_atomic::ensure_private_dir(&run_dir).is_err() {
             continue;
         }
         prune_react_backup_runs(&root, BACKUP_RETENTION);
@@ -3372,11 +3372,13 @@ fn track_pre_write(abs_path: &Path) -> std::result::Result<(), String> {
     if abs_path.exists() {
         let dst = backup.backup_dir.join(rel);
         if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent)
+            crate::fs_atomic::ensure_private_dir(parent)
                 .map_err(|e| format!("백업 디렉터리 생성 실패: {} ({e})", parent.display()))?;
         }
         std::fs::copy(abs_path, &dst)
             .map_err(|e| format!("백업 복사 실패: {} ({e})", abs_path.display()))?;
+        crate::fs_atomic::restrict_file_permissions(&dst)
+            .map_err(|e| format!("백업 파일 권한 설정 실패: {} ({e})", dst.display()))?;
         backup
             .entries
             .insert(abs_path.to_path_buf(), BackupEntry::Original);

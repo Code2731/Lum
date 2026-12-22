@@ -165,7 +165,12 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `capabilities/default.json` open-url 스코프에 `mailto:*` 명시 허용(`tel:`/`open-path`는 계속 불허).
   - `AIChatPanel`/`MarkdownViewerPanel`에서 `mailto:` 링크도 `preventDefault` 후 `openUrl`로 라우팅 — navigation guard와 충돌하지 않도록 정리.
   - 링크 테스트에 `mailto:` 클릭 `openUrl` 호출 검증 추가.
-- **검증 기준**: `cargo test --no-default-features` 495 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 181 — 로컬 데이터 파일 권한 강화**:
+  - `fs_atomic::ensure_private_dir`(Unix 0700) / `restrict_file_permissions`(Unix 0600) 추가.
+  - `healing_dataset`: append 파일을 생성 시 0600으로 열고 기존 파일 권한 보정, export를 `atomic_write_str`로 전환.
+  - ReAct 백업 루트·run 디렉터리 0700, 백업 사본 파일 0600 적용.
+  - `fs_atomic::tests` 1건 추가(크로스 플랫폼 생성 + Unix 권한 검증).
+- **검증 기준**: `cargo test --no-default-features` 496 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 

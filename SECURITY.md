@@ -90,6 +90,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - 설정·메모리·히스토리·LoRA·RAG·세션·워크스페이스·스크립트 저장은 `src-tauri/src/fs_atomic.rs`를 사용합니다.
 - 임시 파일에 쓰고 `fsync` 후 `rename`으로 교체 — 부분 기록/손상 방지.
 - Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
+- Healing dataset append/export와 ReAct 백업도 Unix에서 `0600` 파일·`0700` 디렉터리로 제한합니다. export와 백업 manifest는 `atomic_write`를 사용합니다.
 - 설정 파일 손상 시 `.bak` 백업으로 복구합니다.
 
 ### 2.7 ReAct 변경 백업·되돌리기
@@ -212,6 +213,7 @@ npm run audit:rust
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
 - `save_config_*` — 원자 저장/백업 복구
+- `fs_atomic::tests` — 원자 쓰기 잔여물 없음 및 Unix 0700/0600 권한
 - `react_agent_undo_*` — 백업/복원 정합성
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb 등)
 - `audio::tests` — 보이스 훅 env 명령 안전 게이트 및 스크립트 경로 경계(외부/하위/심볼릭 링크)
