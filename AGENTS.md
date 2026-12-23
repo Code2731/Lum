@@ -181,6 +181,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `fs_atomic::atomic_write_preserve_permissions` 추가 — 기존 파일 권한 보존(신규 파일 Unix 0600), temp+fsync+rename.
   - `edit_apply::apply_edit_block`과 ReAct `write_file`/`apply_patch`의 `std::fs::write`를 해당 헬퍼로 전환.
   - `fs_atomic::tests` 1건 추가(기존 0640 권한 보존·신규 0600 검증).
+- **Phase 185 — 최종 릴리스 검증·npm 취약점 수정**:
+  - `npm audit fix`로 high 2건 해소: `es-toolkit` 1.45.1→1.54.0, `parse5` 8.0.0→8.1.1, `entities` 6.0.1→9.0.0 (`package-lock.json`). `npm audit` 0.
+  - 전체 검증: `cargo test` 497+18, clippy 0, fmt, Vitest 2,190, build/check:bundle 728.5 kB, mvp:readiness 9/9, check:version, `audit:rust` 신규 0(lockfile 30건은 optional 전용), Playwright E2E 32/32.
+  - 참고: E2E를 빌드·Vitest와 동시에 병렬 실행한 경우 1건 60초 타임아웃이 발생했으나, 단독 실행 시 32/32 통과(CI는 순차 실행).
 - **검증 기준**: `cargo test --no-default-features` 497 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
