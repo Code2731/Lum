@@ -185,7 +185,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `npm audit fix`로 high 2건 해소: `es-toolkit` 1.45.1→1.54.0, `parse5` 8.0.0→8.1.1, `entities` 6.0.1→9.0.0 (`package-lock.json`). `npm audit` 0.
   - 전체 검증: `cargo test` 497+18, clippy 0, fmt, Vitest 2,190, build/check:bundle 728.5 kB, mvp:readiness 9/9, check:version, `audit:rust` 신규 0(lockfile 30건은 optional 전용), Playwright E2E 32/32.
   - 참고: E2E를 빌드·Vitest와 동시에 병렬 실행한 경우 1건 60초 타임아웃이 발생했으나, 단독 실행 시 32/32 통과(CI는 순차 실행).
-- **검증 기준**: `cargo test --no-default-features` 497 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 186 — AI base URL 메타데이터 우회 차단 강화**:
+  - `validate_ai_base_url`을 문자열 exact-match에서 IP 정규화 검사로 교체 — IPv4 link-local/unspecified·Alibaba 메타데이터, IPv6 link-local/unspecified/AWS 메타데이터, IPv4-mapped/compatible IPv6, 후행 점, 10진/16진 IPv4 표기, 메타데이터 도메인 차단.
+  - `validate_ai_base_url_메타데이터_우회_변형_차단` 테스트 추가(차단 10종·허용 5종).
+- **검증 기준**: `cargo test --no-default-features` 498 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 

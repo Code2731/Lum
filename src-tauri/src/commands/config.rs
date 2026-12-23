@@ -27,6 +27,42 @@ fn normalize_xllm_url(value: &str) -> String {
     value.trim().trim_end_matches('/').to_string()
 }
 
+/// 메타데이터/특수 목적 IPv4 여부 — loopback(127/8)·사설 LAN은 허용한다.
+fn is_blocked_metadata_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    ip.is_link_local() || ip.is_unspecified() || ip == std::net::Ipv4Addr::new(100, 100, 100, 200)
+}
+
+/// 메타데이터/특수 목적 IPv6 여부. IPv4-mapped/compatible 주소도 재귀 검사한다.
+fn is_blocked_metadata_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4() {
+        return is_blocked_metadata_ipv4(v4);
+    }
+    let segments = ip.segments();
+    let is_link_local = (segments[0] & 0xffc0) == 0xfe80;
+    let is_aws_metadata = segments[0] == 0xfd00 && segments[1] == 0x0ec2;
+    ip.is_unspecified() || is_link_local || is_aws_metadata
+}
+
+/// 호스트 문자열을 정규화(대괄호/후행 점/대소문자)해 메타데이터 주소인지 판정.
+fn is_blocked_metadata_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    let normalized = unbracketed.trim_end_matches('.').to_ascii_lowercase();
+    if let Ok(ip) = normalized.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => is_blocked_metadata_ipv4(v4),
+            std::net::IpAddr::V6(v6) => is_blocked_metadata_ipv6(v6),
+        };
+    }
+    matches!(
+        normalized.as_str(),
+        "metadata.google.internal" | "metadata.goog" | "metadata" | "instance-data.ec2.internal"
+    )
+}
+
 /// AI 백엔드 base URL 검증 — SSRF/스킴/메타데이터 엔드포인트 차단.
 /// 로컬(loopback)·LAN 서버는 허용하되, 클라우드 메타데이터 주소는 거부한다.
 pub fn validate_ai_base_url(raw: &str) -> std::result::Result<String, String> {
@@ -42,14 +78,7 @@ pub fn validate_ai_base_url(raw: &str) -> std::result::Result<String, String> {
     let host = url
         .host_str()
         .ok_or_else(|| "URL에 호스트가 없습니다".to_string())?;
-    const BLOCKED_HOSTS: &[&str] = &[
-        "169.254.169.254",
-        "metadata.google.internal",
-        "100.100.100.200",
-        "fd00:ec2::254",
-        "0.0.0.0",
-    ];
-    if BLOCKED_HOSTS.iter().any(|h| host.eq_ignore_ascii_case(h)) {
+    if is_blocked_metadata_host(host) {
         return Err(format!(
             "클라우드 메타데이터/와일드카드 주소는 허용되지 않습니다: {host}"
         ));
@@ -867,6 +896,34 @@ mod tests {
         assert!(validate_ai_base_url("http://metadata.google.internal").is_err());
         assert!(validate_ai_base_url("http://0.0.0.0:8080").is_err());
         assert!(validate_ai_base_url("").is_err());
+    }
+
+    #[test]
+    fn validate_ai_base_url_메타데이터_우회_변형_차단() {
+        for raw in [
+            "http://169.254.169.254./latest",
+            "http://[::ffff:169.254.169.254]/latest",
+            "http://[::ffff:a9fe:a9fe]/latest",
+            "http://[fd00:ec2::254]/latest",
+            "http://[fe80::1]/",
+            "http://[::]/",
+            "http://100.100.100.200/",
+            "http://metadata.google.internal./computeMetadata",
+            "http://0xa9fea9fe/latest",
+            "http://2852039166/latest",
+        ] {
+            assert!(validate_ai_base_url(raw).is_err(), "차단되어야 함: {raw}");
+        }
+
+        for raw in [
+            "http://127.0.0.1:11434",
+            "http://[::1]:8080",
+            "http://192.168.0.10:8080",
+            "http://10.0.0.5:11434",
+            "https://api.example.com",
+        ] {
+            assert!(validate_ai_base_url(raw).is_ok(), "허용되어야 함: {raw}");
+        }
     }
 
     #[test]

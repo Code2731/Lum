@@ -79,7 +79,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 `validate_ai_base_url`이 xLLM/Ollama/skills 등 사용자 설정 URL에 적용됩니다.
 
 - `http`/`https`만 허용 (파일·gopher 등 차단).
-- 클라우드 메타데이터/와일드카드 주소 차단: `169.254.169.254`, `metadata.google.internal`, `100.100.100.200`, `fd00:ec2::254`, `0.0.0.0`.
+- 클라우드 메타데이터/특수 주소 차단: IPv4 link-local(`169.254.0.0/16`)·unspecified(`0.0.0.0`)·Alibaba 메타데이터(`100.100.100.200`), IPv6 link-local(`fe80::/10`)·AWS 메타데이터(`fd00:ec2::/32`)·unspecified(`::`), 그리고 IPv4-mapped/compatible IPv6·후행 점·10진/16진 IPv4 표기까지 정규화해 검사합니다. 메타데이터 도메인(`metadata.google.internal`, `metadata.goog`, `instance-data.ec2.internal` 등)도 차단합니다.
 - loopback/LAN 서버는 허용하되, 잘못된 URL은 기본값으로 폴백합니다.
 - 모든 AI 백엔드·임베딩 HTTP 클라이언트는 `http_client::ai_client_builder`를 사용해 리다이렉트를 따르지 않습니다(`redirect(Policy::none())`) — 초기 URL 검증 후 악성 백엔드가 302로 클라우드 메타데이터/내부 주소를 호출하게 하는 SSRF 우회를 차단합니다.
 - LAN LLM 검색은 사용자가 버튼을 눌렀을 때만 수행되며, 감지된 로컬 IPv4가 RFC1918 사설 대역(`10/8`, `172.16/12`, `192.168/16`)일 때만 해당 `/24`에 짧은 타임아웃으로 probe합니다. 공인 IP 인터페이스에서는 검색을 거부합니다.
