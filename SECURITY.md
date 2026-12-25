@@ -212,7 +212,7 @@ npm run audit:rust
 주요 가드:
 - `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크/민감 파일 쓰기·삭제 차단
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단
-- `http_client::tests` — AI 클라이언트가 302 리다이렉트를 추적하지 않음
+- `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제)
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
 - `save_config_*` — 원자 저장/백업 복구

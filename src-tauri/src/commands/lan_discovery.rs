@@ -79,25 +79,6 @@ fn detect_local_subnet() -> Option<(Ipv4Addr, [u8; 3])> {
     }
 }
 
-/// 응답 본문을 상한 내에서만 읽는다 — 악성 LAN 호스트의 대용량 응답으로 메모리 소진 방지.
-async fn read_limited_body(res: reqwest::Response, limit: usize) -> Option<Vec<u8>> {
-    if let Some(len) = res.content_length() {
-        if len > limit as u64 {
-            return None;
-        }
-    }
-    let mut stream = res.bytes_stream();
-    let mut buf = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.ok()?;
-        if buf.len().saturating_add(chunk.len()) > limit {
-            return None;
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    Some(buf)
-}
-
 /// (ip, port) 하나에 대해 TCP probe + HTTP fingerprint. 실패 시 None.
 async fn probe_one(
     ip: Ipv4Addr,
@@ -129,7 +110,9 @@ async fn probe_one(
     if !res.status().is_success() {
         return None;
     }
-    let body = read_limited_body(res, MAX_PROBE_RESPONSE_BYTES).await?;
+    let body = crate::http_client::read_limited_bytes(res, MAX_PROBE_RESPONSE_BYTES)
+        .await
+        .ok()?;
     let json: serde_json::Value = serde_json::from_slice(&body).ok()?;
 
     let models = extract_models(&json, kind)?;

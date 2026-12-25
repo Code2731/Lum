@@ -191,7 +191,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 187 — Tauri 이벤트 권한 최소화**:
   - `capabilities/default.json`: `core:event:default`(emit/emit-to 포함) → `core:event:allow-listen`, `core:event:allow-unlisten`만 허용.
   - `securityConfig.test.ts` core 권한 정확 목록 갱신.
-- **검증 기준**: `cargo test --no-default-features` 498 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 188 — 스트리밍 응답 크기 상한 공용화**:
+  - `http_client::read_limited_bytes` 추가 — `Content-Length` 누락/거짓에도 스트림 상한(1MB) 강제.
+  - `skill_import_url`의 `response.text()` 무제한 읽기를 상한 읽기 + UTF-8 검증으로 교체, `lan_discovery`도 공용 헬퍼 사용.
+  - `http_client::tests` 1건 추가 — Content-Length 없는 64B 청크 응답을 상한 16B에서 거부, 128B에서 허용.
+- **검증 기준**: `cargo test --no-default-features` 499 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 

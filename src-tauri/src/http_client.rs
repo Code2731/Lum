@@ -1,6 +1,32 @@
 //! AI 백엔드 호출용 HTTP 클라이언트 공용 설정.
 
+use futures_util::StreamExt;
 use std::time::Duration;
+
+/// 응답 본문을 상한 내에서만 스트림으로 읽는다.
+/// Content-Length가 없거나 거짓이어도 메모리 소진을 막는다.
+pub async fn read_limited_bytes(
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
+    if let Some(len) = response.content_length() {
+        if len > limit as u64 {
+            return Err(format!(
+                "응답이 너무 큽니다 ({len} bytes, 상한 {limit} bytes)"
+            ));
+        }
+    }
+    let mut stream = response.bytes_stream();
+    let mut buf = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("응답 본문 읽기 실패: {e}"))?;
+        if buf.len().saturating_add(chunk.len()) > limit {
+            return Err(format!("응답이 너무 큽니다 (상한 {limit} bytes)"));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
 
 /// AI 백엔드(로컬/LAN/클라우드) 호출용 reqwest 빌더.
 ///
@@ -56,5 +82,49 @@ mod tests {
         );
 
         redirect_task.abort();
+    }
+
+    #[tokio::test]
+    async fn read_limited_bytes_는_청크_응답_상한을_강제한다() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                if let Ok((mut socket, _)) = listener.accept().await {
+                    let mut buf = [0u8; 1024];
+                    let _ = socket.read(&mut buf).await;
+                    // Content-Length 없이 Connection: close로 64바이트 본문 전송.
+                    let body = "x".repeat(64);
+                    let response = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}");
+                    let _ = socket.write_all(response.as_bytes()).await;
+                }
+            }
+        });
+
+        let client = ai_client_builder(Duration::from_secs(2))
+            .build()
+            .expect("client should build");
+        let res = client
+            .get(format!("http://{addr}/skill.md"))
+            .send()
+            .await
+            .expect("response should arrive");
+        let err = read_limited_bytes(res, 16)
+            .await
+            .expect_err("상한 초과 응답은 거부되어야 함");
+        assert!(err.contains("너무 큽니다"), "{err}");
+
+        let res = client
+            .get(format!("http://{addr}/skill.md"))
+            .send()
+            .await
+            .expect("second response should arrive");
+        let body = read_limited_bytes(res, 128).await.unwrap();
+        assert_eq!(body.len(), 64);
+
+        server.await.ok();
     }
 }

@@ -623,17 +623,11 @@ pub async fn skill_import_url(url: String) -> Result<Skill> {
         .send()
         .await
         .map_err(|e| LumError::Network(format!("URL fetch 실패: {}", e)))?;
-    if let Some(len) = response.content_length() {
-        if len > 1_000_000 {
-            return Err(LumError::Config(format!(
-                "SKILL.md가 너무 큽니다 ({len} bytes, 상한 1MB)"
-            )));
-        }
-    }
-    let body = response
-        .text()
+    let body = crate::http_client::read_limited_bytes(response, 1_000_000)
         .await
-        .map_err(|e| LumError::Network(format!("응답 본문 읽기 실패: {}", e)))?;
+        .map_err(LumError::Config)?;
+    let body = String::from_utf8(body)
+        .map_err(|_| LumError::Config("SKILL.md가 UTF-8 텍스트가 아닙니다".into()))?;
 
     let skill = parse_skill_md(&body, Some(&trimmed));
     save_skill_impl(skill)
