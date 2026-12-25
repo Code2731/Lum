@@ -143,7 +143,7 @@ LUM은 다음 위치에만 데이터를 저장합니다(모두 사용자 홈 디
 ### 2.11 Tauri capability 최소 권한
 
 - `src-tauri/capabilities/default.json`은 `main` 창에만 적용됩니다.
-- `core:default`를 제거하고 프론트가 실제로 사용하는 `core:event:default` + 창 제어 명령 6개(`start-dragging`, `start-resize-dragging`, `minimize`, `toggle-maximize`, `close`, `is-maximized`)만 허용합니다. `path`/`webview`/`menu`/`tray`/`image`/`app` 등 미사용 core 권한과 `set-focus` 권한은 없습니다. (기존에 누락됐던 `allow-start-resize-dragging`을 추가해 창 가장자리 리사이즈 기능을 복구)
+- `core:default`를 제거하고 프론트가 실제로 사용하는 이벤트 listen/unlisten(`core:event:allow-listen`, `core:event:allow-unlisten`) + 창 제어 명령 6개(`start-dragging`, `start-resize-dragging`, `minimize`, `toggle-maximize`, `close`, `is-maximized`)만 허용합니다. 이벤트 `emit`/`emit-to`와 `path`/`webview`/`menu`/`tray`/`image`/`app` 등 미사용 core 권한, `set-focus` 권한은 없습니다. (기존에 누락됐던 `allow-start-resize-dragging`을 추가해 창 가장자리 리사이즈 기능을 복구)
 - `opener:default`를 제거하고 `opener:allow-open-url`을 `http://*`, `https://*`, `mailto:*`로 명시 제한했습니다 (`tel:` 및 `open-path` 권한 없음).
 - 프론트엔드가 사용하지 않는 `dialog:allow-open`·`global-shortcut:default` 권한도 제거했습니다. 파일/폴더 선택과 전역 단축키는 각각 Rust 커맨드와 Rust 플러그인 핸들러에서 직접 호출합니다.
 - 로컬 경로 동작은 OS 기본 앱 실행(`openPath`) 대신 `revealItemInDir`(파일 탐색기에서 선택)만 사용합니다. 작업 공간 파일, 음성 훅/transcript, LoRA 결과 폴더 모두 동일합니다.

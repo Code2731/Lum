@@ -86,7 +86,8 @@ describe("tauri capability permissions", () => {
       .filter((permission) => permission.startsWith("core:"))
       .sort();
     expect(corePermissions).toEqual([
-      "core:event:default",
+      "core:event:allow-listen",
+      "core:event:allow-unlisten",
       "core:window:allow-close",
       "core:window:allow-is-maximized",
       "core:window:allow-minimize",

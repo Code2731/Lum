@@ -188,6 +188,9 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 186 — AI base URL 메타데이터 우회 차단 강화**:
   - `validate_ai_base_url`을 문자열 exact-match에서 IP 정규화 검사로 교체 — IPv4 link-local/unspecified·Alibaba 메타데이터, IPv6 link-local/unspecified/AWS 메타데이터, IPv4-mapped/compatible IPv6, 후행 점, 10진/16진 IPv4 표기, 메타데이터 도메인 차단.
   - `validate_ai_base_url_메타데이터_우회_변형_차단` 테스트 추가(차단 10종·허용 5종).
+- **Phase 187 — Tauri 이벤트 권한 최소화**:
+  - `capabilities/default.json`: `core:event:default`(emit/emit-to 포함) → `core:event:allow-listen`, `core:event:allow-unlisten`만 허용.
+  - `securityConfig.test.ts` core 권한 정확 목록 갱신.
 - **검증 기준**: `cargo test --no-default-features` 498 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
