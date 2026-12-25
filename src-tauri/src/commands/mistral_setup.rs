@@ -169,12 +169,8 @@ async fn hf_download_file(
         }
     }
     if write_error.is_none() {
-        if let Some(t) = total {
-            if downloaded != t {
-                write_error = Some(LumError::AiEngine(format!(
-                    "다운로드가 불완전합니다 ({filename}: {downloaded}/{t} bytes)"
-                )));
-            }
+        if let Err(e) = crate::http_client::verify_download_complete(downloaded, total) {
+            write_error = Some(LumError::AiEngine(format!("{filename}: {e}")));
         }
     }
     if write_error.is_none() {

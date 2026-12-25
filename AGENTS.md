@@ -198,7 +198,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 189 — 모델 다운로드 무결성 강화**:
   - `mistral_setup::hf_download_file`: `.lum-part-<pid>` 임시 파일에 스트리밍, Content-Length와 실제 바이트 수 비교, `fsync` 후 `rename`으로 교체.
   - 실패·취소 시 임시 파일 삭제 — 부분 파일이 캐시 모델로 오인되어 로드되는 문제 방지. `Content-Length: 0` 진행률 계산 0-division 방지.
-- **검증 기준**: `cargo test --no-default-features` 499 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 190 — 모델 관리 다운로드 무결성 확장**:
+  - `http_client::verify_download_complete` 공용 헬퍼 + 테스트 추가(일치/헤더 없음/0/불일치).
+  - `models.rs` HF 다운로드도 `.lum-part-<pid>` 임시 파일 → 길이 검증 → `fsync` → `rename`으로 전환하고, 실패·취소 시 미완성 `out_dir`과 취소 맵 정리.
+  - `mistral_setup`도 공용 길이 검증 헬퍼 사용.
+- **검증 기준**: `cargo test --no-default-features` 500 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 

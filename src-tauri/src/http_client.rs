@@ -3,6 +3,17 @@
 use futures_util::StreamExt;
 use std::time::Duration;
 
+/// 스트리밍 다운로드 완료 후 Content-Length와 실제 수신량을 비교한다.
+/// 길이가 0이거나 헤더가 없으면 검증을 생략한다.
+pub fn verify_download_complete(downloaded: u64, expected: Option<u64>) -> Result<(), String> {
+    match expected {
+        Some(total) if total > 0 && downloaded != total => Err(format!(
+            "다운로드가 불완전합니다 ({downloaded}/{total} bytes)"
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// 응답 본문을 상한 내에서만 스트림으로 읽는다.
 /// Content-Length가 없거나 거짓이어도 메모리 소진을 막는다.
 pub async fn read_limited_bytes(
@@ -126,5 +137,14 @@ mod tests {
         assert_eq!(body.len(), 64);
 
         server.await.ok();
+    }
+
+    #[test]
+    fn verify_download_complete_는_길이_불일치를_거부한다() {
+        assert!(verify_download_complete(100, Some(100)).is_ok());
+        assert!(verify_download_complete(100, None).is_ok());
+        assert!(verify_download_complete(100, Some(0)).is_ok());
+        let err = verify_download_complete(90, Some(100)).unwrap_err();
+        assert!(err.contains("불완전"), "{err}");
     }
 }

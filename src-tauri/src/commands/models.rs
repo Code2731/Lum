@@ -318,10 +318,17 @@ pub async fn download_model(
             dl_req = dl_req.header("Authorization", format!("Bearer {}", t));
         }
 
-        let response = dl_req
-            .send()
-            .await
-            .map_err(|e| LumError::Network(format!("파일 다운로드 실패 ({}): {}", file_name, e)))?;
+        let response = match dl_req.send().await {
+            Ok(response) => response,
+            Err(e) => {
+                let _ = tokio::fs::remove_dir_all(&out_dir).await;
+                cleanup(&cancel_map);
+                return Err(LumError::Network(format!(
+                    "파일 다운로드 실패 ({}): {}",
+                    file_name, e
+                )));
+            }
+        };
 
         if !response.status().is_success() {
             cleanup(&cancel_map);
@@ -332,63 +339,87 @@ pub async fn download_model(
             )));
         }
 
-        let total = response.content_length().unwrap_or(0);
+        let expected_len = response.content_length();
+        let total = expected_len.unwrap_or(0);
         let out_path = out_dir.join(&file_name);
-
-        let mut file = tokio::fs::File::create(&out_path)
-            .await
-            .map_err(|e| LumError::Io(e.to_string()))?;
-        let mut downloaded = 0u64;
-        let mut last_emit = 0u64;
-        let mut stream = response.bytes_stream();
+        let tmp_path = out_dir.join(format!(".{}.lum-part-{}", file_name, std::process::id()));
         let mut cancelled = false;
-
-        while let Some(chunk) = stream.next().await {
-            if cancel_flag.load(Ordering::Relaxed) {
-                cancelled = true;
-                break;
-            }
-            let chunk = chunk.map_err(|e| LumError::Network(e.to_string()))?;
-            downloaded += chunk.len() as u64;
-            file.write_all(&chunk)
+        let write_result: Result<()> = async {
+            let mut file = tokio::fs::File::create(&tmp_path)
                 .await
                 .map_err(|e| LumError::Io(e.to_string()))?;
+            let mut downloaded = 0u64;
+            let mut last_emit = 0u64;
+            let mut stream = response.bytes_stream();
 
-            if downloaded - last_emit >= 512 * 1024 {
-                last_emit = downloaded;
-                let _ = app.emit(
-                    "model_download_progress",
-                    DownloadProgress {
-                        repo_id: repo_id.clone(),
-                        file: file_name.clone(),
-                        downloaded,
-                        total,
-                        done: false,
-                        cancelled: false,
-                    },
-                );
+            while let Some(chunk) = stream.next().await {
+                if cancel_flag.load(Ordering::Relaxed) {
+                    cancelled = true;
+                    break;
+                }
+                let chunk = chunk.map_err(|e| LumError::Network(e.to_string()))?;
+                downloaded += chunk.len() as u64;
+                file.write_all(&chunk)
+                    .await
+                    .map_err(|e| LumError::Io(e.to_string()))?;
+
+                if downloaded - last_emit >= 512 * 1024 {
+                    last_emit = downloaded;
+                    let _ = app.emit(
+                        "model_download_progress",
+                        DownloadProgress {
+                            repo_id: repo_id.clone(),
+                            file: file_name.clone(),
+                            downloaded,
+                            total,
+                            done: false,
+                            cancelled: false,
+                        },
+                    );
+                }
             }
+
+            if cancelled {
+                return Err(LumError::Network("cancelled".into()));
+            }
+            crate::http_client::verify_download_complete(downloaded, expected_len)
+                .map_err(LumError::Network)?;
+            file.flush()
+                .await
+                .map_err(|e| LumError::Io(e.to_string()))?;
+            file.sync_all()
+                .await
+                .map_err(|e| LumError::Io(e.to_string()))?;
+            drop(file);
+            tokio::fs::rename(&tmp_path, &out_path)
+                .await
+                .map_err(|e| LumError::Io(format!("모델 파일 교체 실패: {e}")))?;
+            let _ = app.emit(
+                "model_download_progress",
+                DownloadProgress {
+                    repo_id: repo_id.clone(),
+                    file: file_name.clone(),
+                    downloaded,
+                    total,
+                    done: false,
+                    cancelled: false,
+                },
+            );
+            Ok(())
         }
+        .await;
 
         if cancelled {
-            drop(file);
             let _ = tokio::fs::remove_dir_all(&out_dir).await;
             cleanup(&cancel_map);
             emit_done(true);
             return Ok(());
         }
-
-        let _ = app.emit(
-            "model_download_progress",
-            DownloadProgress {
-                repo_id: repo_id.clone(),
-                file: file_name.clone(),
-                downloaded,
-                total,
-                done: false,
-                cancelled: false,
-            },
-        );
+        if let Err(e) = write_result {
+            let _ = tokio::fs::remove_dir_all(&out_dir).await;
+            cleanup(&cancel_map);
+            return Err(e);
+        }
     }
 
     cleanup(&cancel_map);

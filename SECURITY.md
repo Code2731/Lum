@@ -91,7 +91,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - 임시 파일에 쓰고 `fsync` 후 `rename`으로 교체 — 부분 기록/손상 방지.
 - `~/.lum_mcp.json`(MCP 환경 토큰 포함 가능), `~/.lum_skills.json`, `~/.lum_ssh_profiles.json`도 `atomic_write`로 저장하고, LoRA 실행 디렉터리·`config.yaml`은 Unix 0700/0600을 적용합니다.
 - 워크스페이스 소스 편집(`edit_apply`, ReAct `write_file`/`apply_patch`)도 `atomic_write_preserve_permissions`로 원자 교체합니다 — 기존 파일 권한은 보존하고, 신규 파일은 Unix 0600으로 생성합니다.
-- HuggingFace 모델 다운로드(`mistral_setup`)는 임시 `.lum-part-*` 파일에 스트리밍 → `Content-Length` 일치 검증 → `fsync` → `rename`으로 교체하고, 실패/취소 시 임시 파일을 삭제합니다. 부분·손상 파일이 캐시된 모델로 로드되지 않습니다.
+- HuggingFace 모델 다운로드(`mistral_setup`, `models`)는 임시 `.lum-part-*` 파일에 스트리밍 → `Content-Length` 일치 검증(`http_client::verify_download_complete`) → `fsync` → `rename`으로 교체하고, 실패/취소 시 임시 파일·미완성 모델 디렉터리·취소 맵을 정리합니다. 부분·손상 파일이 캐시된 모델로 로드되지 않습니다.
 - Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
 - Healing dataset append/export와 ReAct 백업도 Unix에서 `0600` 파일·`0700` 디렉터리로 제한합니다. export와 백업 manifest는 `atomic_write`를 사용합니다.
 - 음성 녹음 데이터도 Unix에서 `~/.lum_whisper`·`recordings` 디렉터리를 `0700`, 녹음 WAV와 기본 훅 템플릿 파일을 `0600`으로 생성합니다.
@@ -213,7 +213,7 @@ npm run audit:rust
 주요 가드:
 - `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크/민감 파일 쓰기·삭제 차단
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단
-- `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제)
+- `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + 다운로드 길이 불일치 검증
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
 - `save_config_*` — 원자 저장/백업 복구
