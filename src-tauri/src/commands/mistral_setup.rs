@@ -121,40 +121,77 @@ async fn hf_download_file(
     }
 
     let total = resp.content_length();
-    let mut downloaded: u64 = 0;
-    let mut last_pct: u64 = 0;
-    let mut file = tokio::fs::File::create(dest)
+    let tmp = dest.with_file_name(format!(
+        ".{}.lum-part-{}",
+        dest.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("download"),
+        std::process::id()
+    ));
+    let mut file = tokio::fs::File::create(&tmp)
         .await
         .map_err(|e| LumError::Io(e.to_string()))?;
+    let mut downloaded: u64 = 0;
+    let mut last_pct: u64 = 0;
     let mut stream = resp.bytes_stream();
+    let mut write_error: Option<LumError> = None;
 
     while let Some(chunk) = stream.next().await {
         if cancel.load(Ordering::Relaxed) {
-            drop(file);
-            let _ = tokio::fs::remove_file(dest).await;
-            return Err(LumError::AiEngine("⛔ 다운로드 취소됨".into()));
+            write_error = Some(LumError::AiEngine("⛔ 다운로드 취소됨".into()));
+            break;
         }
-        let chunk = chunk.map_err(|e| LumError::AiEngine(e.to_string()))?;
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(e) => {
+                write_error = Some(LumError::AiEngine(e.to_string()));
+                break;
+            }
+        };
         downloaded += chunk.len() as u64;
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| LumError::Io(e.to_string()))?;
+        if let Err(e) = file.write_all(&chunk).await {
+            write_error = Some(LumError::Io(e.to_string()));
+            break;
+        }
         if let Some(t) = total {
-            let pct = downloaded * 100 / t;
-            if pct >= last_pct + 5 {
-                last_pct = pct;
-                let dl_gb = downloaded as f64 / 1_073_741_824.0;
-                let tot_gb = t as f64 / 1_073_741_824.0;
-                let _ = app.emit(
-                    "mistral_rs_log",
-                    format!("📥 {filename}: {dl_gb:.2}/{tot_gb:.2} GB ({pct}%)"),
-                );
+            if t > 0 {
+                let pct = downloaded * 100 / t;
+                if pct >= last_pct + 5 {
+                    last_pct = pct;
+                    let dl_gb = downloaded as f64 / 1_073_741_824.0;
+                    let tot_gb = t as f64 / 1_073_741_824.0;
+                    let _ = app.emit(
+                        "mistral_rs_log",
+                        format!("📥 {filename}: {dl_gb:.2}/{tot_gb:.2} GB ({pct}%)"),
+                    );
+                }
             }
         }
     }
-    file.flush()
+    if write_error.is_none() {
+        if let Some(t) = total {
+            if downloaded != t {
+                write_error = Some(LumError::AiEngine(format!(
+                    "다운로드가 불완전합니다 ({filename}: {downloaded}/{t} bytes)"
+                )));
+            }
+        }
+    }
+    if write_error.is_none() {
+        if let Err(e) = file.flush().await {
+            write_error = Some(LumError::Io(e.to_string()));
+        } else if let Err(e) = file.sync_all().await {
+            write_error = Some(LumError::Io(e.to_string()));
+        }
+    }
+    drop(file);
+    if let Some(err) = write_error {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(err);
+    }
+    tokio::fs::rename(&tmp, dest)
         .await
-        .map_err(|e| LumError::Io(e.to_string()))?;
+        .map_err(|e| LumError::Io(format!("모델 파일 교체 실패: {e}")))?;
     Ok(())
 }
 

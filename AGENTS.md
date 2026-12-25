@@ -195,6 +195,9 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `http_client::read_limited_bytes` 추가 — `Content-Length` 누락/거짓에도 스트림 상한(1MB) 강제.
   - `skill_import_url`의 `response.text()` 무제한 읽기를 상한 읽기 + UTF-8 검증으로 교체, `lan_discovery`도 공용 헬퍼 사용.
   - `http_client::tests` 1건 추가 — Content-Length 없는 64B 청크 응답을 상한 16B에서 거부, 128B에서 허용.
+- **Phase 189 — 모델 다운로드 무결성 강화**:
+  - `mistral_setup::hf_download_file`: `.lum-part-<pid>` 임시 파일에 스트리밍, Content-Length와 실제 바이트 수 비교, `fsync` 후 `rename`으로 교체.
+  - 실패·취소 시 임시 파일 삭제 — 부분 파일이 캐시 모델로 오인되어 로드되는 문제 방지. `Content-Length: 0` 진행률 계산 0-division 방지.
 - **검증 기준**: `cargo test --no-default-features` 499 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
