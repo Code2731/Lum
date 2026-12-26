@@ -2,36 +2,44 @@ use crate::error::{LumError, Result};
 use crate::platform;
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 
-/// zsh: ZDOTDIR 방식으로 훅 주입 — stdin echo 없이 셸 시작 시 자동 로드
-#[cfg(not(windows))]
-fn setup_zsh_zdotdir() -> Option<String> {
-    let zdotdir = std::env::temp_dir().join("lum_zdotdir");
-    std::fs::create_dir_all(&zdotdir).ok()?;
+#[cfg(any(not(windows), test))]
+fn shell_init_root(home: &std::path::Path) -> std::path::PathBuf {
+    home.join(".lum_shell_init")
+}
 
-    let home = dirs::home_dir()?;
-
+/// zsh ZDOTDIR용 포워딩 파일을 사용자 홈 아래 비공개 디렉터리에 원자적으로 쓴다.
+#[cfg(any(not(windows), test))]
+fn write_zsh_zdotdir_files(zdotdir: &std::path::Path, home: &std::path::Path) -> Option<()> {
     // .zshenv 포워딩 (비대화형 포함 항상 소싱)
     let real_zshenv = home.join(".zshenv");
+    let zdotenv = zdotdir.join(".zshenv");
     if real_zshenv.exists() {
-        let _ = std::fs::write(
-            zdotdir.join(".zshenv"),
-            format!(
+        crate::fs_atomic::atomic_write_str(
+            &zdotenv,
+            &format!(
                 "[[ -f \"{p}\" ]] && source \"{p}\"\n",
                 p = real_zshenv.display()
             ),
-        );
+        )
+        .ok()?;
+    } else {
+        let _ = std::fs::remove_file(&zdotenv);
     }
 
     // .zprofile 포워딩 (로그인 셸)
     let real_zprofile = home.join(".zprofile");
+    let zdotprofile = zdotdir.join(".zprofile");
     if real_zprofile.exists() {
-        let _ = std::fs::write(
-            zdotdir.join(".zprofile"),
-            format!(
+        crate::fs_atomic::atomic_write_str(
+            &zdotprofile,
+            &format!(
                 "[[ -f \"{p}\" ]] && source \"{p}\"\n",
                 p = real_zprofile.display()
             ),
-        );
+        )
+        .ok()?;
+    } else {
+        let _ = std::fs::remove_file(&zdotprofile);
     }
 
     // .zshrc — OSC 133 훅 먼저 등록 후 실제 .zshrc 소싱
@@ -47,16 +55,25 @@ fn setup_zsh_zdotdir() -> Option<String> {
          printf '\\033]133;A\\007'\n",
         p = real_zshrc.display()
     );
-    std::fs::write(zdotdir.join(".zshrc"), zshrc).ok()?;
+    crate::fs_atomic::atomic_write_str(&zdotdir.join(".zshrc"), &zshrc).ok()?;
+    Some(())
+}
 
+/// zsh: ZDOTDIR 방식으로 훅 주입 — stdin echo 없이 셸 시작 시 자동 로드
+#[cfg(not(windows))]
+fn setup_zsh_zdotdir() -> Option<String> {
+    let home = dirs::home_dir()?;
+    let root = shell_init_root(&home);
+    crate::fs_atomic::ensure_private_dir(&root).ok()?;
+    let zdotdir = root.join("zdotdir");
+    crate::fs_atomic::ensure_private_dir(&zdotdir).ok()?;
+    write_zsh_zdotdir_files(&zdotdir, &home)?;
     Some(zdotdir.to_string_lossy().into_owned())
 }
 
-/// bash: 임시 init 파일로 훅 주입 후 실제 .bashrc 소싱
-#[cfg(not(windows))]
-fn setup_bash_initfile() -> Option<String> {
-    let init_path = std::env::temp_dir().join("lum_bash_init.sh");
-    let home = dirs::home_dir()?;
+/// bash: 비공개 init 파일로 훅 주입 후 실제 .bashrc 소싱
+#[cfg(any(not(windows), test))]
+fn write_bash_init_file(init_path: &std::path::Path, home: &std::path::Path) -> Option<()> {
     let real_bashrc = home.join(".bashrc");
     // bash: PROMPT_COMMAND에서 D 직후 A emit → 프롬프트 시작 마크
     let content = format!(
@@ -67,7 +84,18 @@ fn setup_bash_initfile() -> Option<String> {
          printf '\\033]133;A\\007'\n",
         p = real_bashrc.display()
     );
-    std::fs::write(&init_path, content).ok()?;
+    crate::fs_atomic::atomic_write_str(init_path, &content).ok()?;
+    Some(())
+}
+
+/// bash: 임시 init 파일로 훅 주입 후 실제 .bashrc 소싱
+#[cfg(not(windows))]
+fn setup_bash_initfile() -> Option<String> {
+    let home = dirs::home_dir()?;
+    let root = shell_init_root(&home);
+    crate::fs_atomic::ensure_private_dir(&root).ok()?;
+    let init_path = root.join("bash_init.sh");
+    write_bash_init_file(&init_path, &home)?;
     Some(init_path.to_string_lossy().into_owned())
 }
 
@@ -537,7 +565,7 @@ pub fn get_completions(cwd: String, partial: String) -> Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_ssh_arg;
+    use super::{shell_init_root, validate_ssh_arg, write_bash_init_file, write_zsh_zdotdir_files};
 
     #[test]
     fn ssh_arg_정상값_허용() {
@@ -558,5 +586,63 @@ mod tests {
         assert!(validate_ssh_arg("host", "a/b").is_err());
         assert!(validate_ssh_arg("host", "a b").is_err());
         assert!(validate_ssh_arg("host", "").is_err());
+    }
+
+    #[test]
+    fn shell_init은_홈_아래_비공개_디렉터리와_원자_파일로_생성된다() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "lum_shell_init_test_{}_{}",
+            std::process::id(),
+            stamp
+        ));
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".zshrc"), "# real zshrc").unwrap();
+
+        let root = shell_init_root(&home);
+        assert_eq!(root, home.join(".lum_shell_init"));
+        crate::fs_atomic::ensure_private_dir(&root).unwrap();
+
+        let bash_init = root.join("bash_init.sh");
+        write_bash_init_file(&bash_init, &home).unwrap();
+        let bash = std::fs::read_to_string(&bash_init).unwrap();
+        assert!(bash.contains(".bashrc"), "{bash}");
+        assert!(bash.contains("PROMPT_COMMAND"), "{bash}");
+
+        let zdotdir = root.join("zdotdir");
+        crate::fs_atomic::ensure_private_dir(&zdotdir).unwrap();
+        write_zsh_zdotdir_files(&zdotdir, &home).unwrap();
+        let zshrc = std::fs::read_to_string(zdotdir.join(".zshrc")).unwrap();
+        assert!(zshrc.contains("add-zsh-hook"), "{zshrc}");
+        assert!(!zdotdir.join(".zshenv").exists());
+
+        std::fs::write(home.join(".zshenv"), "# env").unwrap();
+        write_zsh_zdotdir_files(&zdotdir, &home).unwrap();
+        assert!(std::fs::read_to_string(zdotdir.join(".zshenv"))
+            .unwrap()
+            .contains(".zshenv"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for dir in [&root, &zdotdir] {
+                assert_eq!(
+                    std::fs::metadata(dir).unwrap().permissions().mode() & 0o777,
+                    0o700
+                );
+            }
+            for file in [&bash_init, &zdotdir.join(".zshrc")] {
+                assert_eq!(
+                    std::fs::metadata(file).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

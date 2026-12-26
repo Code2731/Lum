@@ -202,7 +202,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `http_client::verify_download_complete` 공용 헬퍼 + 테스트 추가(일치/헤더 없음/0/불일치).
   - `models.rs` HF 다운로드도 `.lum-part-<pid>` 임시 파일 → 길이 검증 → `fsync` → `rename`으로 전환하고, 실패·취소 시 미완성 `out_dir`과 취소 맵 정리.
   - `mistral_setup`도 공용 길이 검증 헬퍼 사용.
-- **검증 기준**: `cargo test --no-default-features` 500 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 191 — 셸 init 파일 안전한 경로·권한**:
+  - `terminal.rs`의 zsh `ZDOTDIR`·bash `--init-file`을 공용 임시 디렉터리 고정 경로에서 `~/.lum_shell_init/`(ensure_private_dir 0700) 하위로 이동.
+  - init 파일을 `atomic_write_str`(0600)로 생성, 실제 `.zshenv`/`.zprofile`이 없으면 이전 포워딩 파일 삭제.
+  - 테스트 가능한 `write_bash_init_file`/`write_zsh_zdotdir_files` 분리 + 회귀 테스트 1건(경로·내용·Unix 권한 검증).
+- **검증 기준**: `cargo test --no-default-features` 501 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 
