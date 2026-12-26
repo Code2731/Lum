@@ -217,14 +217,14 @@ pub fn clear_healing_dataset() -> Result<()> {
 /// Phase 118 — 단순 한 번에 read+rewrite. JSONL append-only 파일을 부분 삭제하려면
 /// 어차피 전체를 읽어 필터링 후 다시 써야 함.
 fn rewrite_records(records: &[HealingRecord]) -> Result<()> {
-    use std::io::BufWriter;
-    let f = std::fs::File::create(dataset_path())
-        .map_err(|e| LumError::Io(format!("dataset 재기록 실패: {e}")))?;
-    let mut w = BufWriter::new(f);
+    let mut buf = String::new();
     for rec in records {
         let line = serde_json::to_string(rec).map_err(|e| LumError::Io(e.to_string()))?;
-        writeln!(w, "{line}").map_err(|e| LumError::Io(e.to_string()))?;
+        buf.push_str(&line);
+        buf.push('\n');
     }
+    crate::fs_atomic::atomic_write_str(&dataset_path(), &buf)
+        .map_err(|e| LumError::Io(format!("dataset 재기록 실패: {e}")))?;
     Ok(())
 }
 

@@ -206,6 +206,8 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `terminal.rs`의 zsh `ZDOTDIR`·bash `--init-file`을 공용 임시 디렉터리 고정 경로에서 `~/.lum_shell_init/`(ensure_private_dir 0700) 하위로 이동.
   - init 파일을 `atomic_write_str`(0600)로 생성, 실제 `.zshenv`/`.zprofile`이 없으면 이전 포워딩 파일 삭제.
   - 테스트 가능한 `write_bash_init_file`/`write_zsh_zdotdir_files` 분리 + 회귀 테스트 1건(경로·내용·Unix 권한 검증).
+- **Phase 192 — Healing dataset rewrite 원자 쓰기**:
+  - `healing_dataset::rewrite_records`(망각 처리)의 `File::create` 직접 쓰기를 `atomic_write_str`로 전환 — 원자 교체 + Unix 0600.
 - **검증 기준**: `cargo test --no-default-features` 501 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
