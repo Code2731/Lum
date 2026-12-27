@@ -208,7 +208,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - 테스트 가능한 `write_bash_init_file`/`write_zsh_zdotdir_files` 분리 + 회귀 테스트 1건(경로·내용·Unix 권한 검증).
 - **Phase 192 — Healing dataset rewrite 원자 쓰기**:
   - `healing_dataset::rewrite_records`(망각 처리)의 `File::create` 직접 쓰기를 `atomic_write_str`로 전환 — 원자 교체 + Unix 0600.
-- **검증 기준**: `cargo test --no-default-features` 501 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 193 — 테스트 실행 출력 상한 버퍼링**:
+  - `test_runner::run_tests`의 `wait_with_output()`(무제한 버퍼)을 stdout/stderr 각 1MB `read_capped` 스트리밍 읽기 + `child.wait()` 타임아웃 감시로 교체.
+  - 타임아웃 시 `start_kill()` 명시, 최종 반환은 기존처럼 tail 8KB.
+  - `test_runner::tests` 1건 추가(`read_capped` 상한 검증).
+- **검증 기준**: `cargo test --no-default-features` 502 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 
