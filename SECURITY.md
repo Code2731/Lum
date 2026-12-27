@@ -54,6 +54,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
   - 공백 정규화 + `;`/`&&`/`||`/`|` 세그먼트 분해 후 구조적 검사: `rm` 플래그 재배열(`-fr`, `-r -f`, `--recursive --force`) 및 치명적 대상(`/`, `~`, `$HOME`, 시스템 디렉터리), fork bomb, 블록 디바이스 직접 쓰기, 원격 스크립트 파이프→셸(`curl | bash`, `bash <(curl ...)`), PowerShell 인코딩 실행(`-enc`)·루트 재귀 삭제, 시스템 전원 제어.
 - **보이스 훅 안전 게이트**: `LUM_VOICE_START_CMD`/`LUM_VOICE_STOP_CMD` 환경변수 명령도 `sandbox::verify_command_safety`를 통과해야 실행됩니다(`Blocked`/`Dangerous` 차단, `LUM_VOICE_ERROR::HOOK_COMMAND_BLOCKED::`).
   - 스크립트 훅은 `~/.lum_whisper` **바로 아래의 실제 파일**만 허용합니다. 심볼릭 링크로 디렉터리 밖을 가리키거나 하위 디렉터리 파일을 실행하려 하면 거부합니다.
+  - `LUM_WHISPER_CPP_CMD` 전사 명령도 같은 `run_shell_capture` 안전 게이트를 거칩니다(`Blocked`/`Dangerous`는 `COMMAND_BLOCKED`).
 - **테스트 명령 안전 게이트**: `test_runner`의 자동 감지(`package.json` `scripts.test`)와 사용자 지정 `run_tests` 명령도 같은 `sandbox::verify_command_safety`를 통과해야 합니다. 악성 `"test"` 스크립트(`rm -rf /`, `curl ... | bash` 등)는 자동 감지에서 제외되고, 지정 명령이 차단 등급이면 `Security` 오류로 실행을 거부합니다.
   - 테스트 출력은 stdout/stderr 각각 1MB 스트리밍 상한으로 버퍼링한 뒤 tail 8KB만 반환해 대용량 출력으로 인한 메모리 소진을 방지합니다.
 - 모든 도구 실행은 사용자 승인 흐름을 전제로 하며, 실행 전 취소 플래그를 확인합니다.

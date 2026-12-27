@@ -1208,6 +1208,19 @@ fn spawn_partial_transcript_watcher(app: tauri::AppHandle, session_id: u64, min_
 }
 
 async fn run_shell_capture(cmd: &str, timeout_ms: u64) -> Result<String, String> {
+    let report = crate::sandbox::verify_command_safety(cmd.to_string());
+    if matches!(
+        report.level,
+        crate::sandbox::SecurityLevel::Blocked | crate::sandbox::SecurityLevel::Dangerous
+    ) {
+        return Err(voice_error(
+            "COMMAND_BLOCKED",
+            format!(
+                "셸 명령이 안전 게이트에서 차단되었습니다: {}",
+                report.reason
+            ),
+        ));
+    }
     let command = if cfg!(windows) {
         TokioCommand::new("cmd").args(["/C", cmd]).output()
     } else {
@@ -2309,6 +2322,19 @@ mod tests {
         assert!(
             err.contains("LUM_VOICE_ERROR::HOOK_COMMAND_BLOCKED::"),
             "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_shell_capture_차단_명령은_실행하지_않는다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
+        let err = run_shell_capture("rm -rf /", 1_000)
+            .await
+            .expect_err("차단된 셸 명령은 거부되어야 합니다");
+        assert!(err.contains("LUM_VOICE_ERROR::COMMAND_BLOCKED::"), "{err}");
+        assert_eq!(
+            run_shell_capture("echo hello", 1_000).await.unwrap(),
+            "hello"
         );
     }
 

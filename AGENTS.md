@@ -212,7 +212,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `test_runner::run_tests`의 `wait_with_output()`(무제한 버퍼)을 stdout/stderr 각 1MB `read_capped` 스트리밍 읽기 + `child.wait()` 타임아웃 감시로 교체.
   - 타임아웃 시 `start_kill()` 명시, 최종 반환은 기존처럼 tail 8KB.
   - `test_runner::tests` 1건 추가(`read_capped` 상한 검증).
-- **검증 기준**: `cargo test --no-default-features` 502 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 194 — Whisper 전사 명령 안전 게이트**:
+  - `audio::run_shell_capture`에 `sandbox::verify_command_safety` 적용 — `LUM_WHISPER_CPP_CMD` 포함 모든 셸 캡처 명령의 `Blocked`/`Dangerous` 실행 차단(`COMMAND_BLOCKED`).
+  - `audio::tests` 1건 추가(차단 명령 거부 + 안전한 `echo` 실행).
+- **검증 기준**: `cargo test --no-default-features` 503 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
 
