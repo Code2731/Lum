@@ -15,6 +15,8 @@ const CHUNK_SIZE: usize = 600;
 const CHUNK_OVERLAP: usize = 100;
 /// `rag_context_for_file`가 프롬프트에 넣기 전에 읽는 파일 상한.
 const MAX_RAG_FILE_BYTES: u64 = 2 * 1024 * 1024;
+/// 프로젝트 인덱싱 중 파일 하나를 읽는 상한 — 대용량 파일 OOM 방지.
+const MAX_RAG_INDEX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 // 함수/클래스 본문이 이보다 크면 600자 fallback으로 내부 분할 — 매우 긴 함수가
 // 단일 임베딩으로 묶이면 검색 정밀도 저하. Module 헤더에도 동일 제한 적용.
 const AST_CHUNK_MAX_CHARS: usize = 2000;
@@ -558,7 +560,8 @@ pub async fn index_project(root_path: String, model: String) -> Result<IndexResu
 
     for rel_path in &to_process {
         let path = std::path::Path::new(&root_path).join(rel_path);
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        // 2MB 상한 — 대용량 생성/바이너리 파일로 인한 OOM 방지.
+        let Ok(text) = crate::fs_atomic::read_text_limited(&path, MAX_RAG_INDEX_FILE_BYTES) else {
             continue;
         };
         if text.chars().count() < 10 {
@@ -767,7 +770,7 @@ pub async fn rag_context_for_file(
         } else {
             match std::fs::metadata(path) {
                 Ok(meta) if meta.is_file() && meta.len() <= MAX_RAG_FILE_BYTES => {
-                    std::fs::read_to_string(path)
+                    crate::fs_atomic::read_text_limited(path, MAX_RAG_FILE_BYTES)
                         .map(|s| {
                             let chars: Vec<char> = s.chars().collect();
                             if chars.len() > 3000 {

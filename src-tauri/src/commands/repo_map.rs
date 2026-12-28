@@ -110,12 +110,12 @@ struct Symbol {
 
 // ─── 파싱 ────────────────────────────────────────────────────────────────────
 
+/// repo map 파싱 파일 상한 — 읽기 전에 상한을 강제해 대용량 파일 OOM 방지.
+const MAX_PARSE_FILE_BYTES: u64 = 500_000;
+
 fn parse_file(path: &Path, lang: Lang) -> Option<(Vec<Symbol>, Vec<String>)> {
-    let source = std::fs::read_to_string(path).ok()?;
     // 대용량/미니파이 파일 제외
-    if source.len() > 500_000 {
-        return None;
-    }
+    let source = crate::fs_atomic::read_text_limited(path, MAX_PARSE_FILE_BYTES).ok()?;
 
     let mut parser = Parser::new();
     parser.set_language(&lang_grammar(lang)).ok()?;

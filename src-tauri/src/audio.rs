@@ -222,6 +222,12 @@ const MAX_WHISPER_MODEL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_WHISPER_DOWNLOAD_REDIRECTS: usize = 5;
 const WHISPER_DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const WHISPER_DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// 음성 전사/미리보기 파일 읽기 상한 — 무한 폴링 읽기 중 대용량 파일 OOM 방지.
+const MAX_VOICE_TRANSCRIPT_BYTES: u64 = 1024 * 1024;
+
+fn read_voice_transcript_text(path: &Path) -> Option<String> {
+    crate::fs_atomic::read_text_limited(path, MAX_VOICE_TRANSCRIPT_BYTES).ok()
+}
 
 fn whisper_language() -> String {
     std::env::var("LUM_WHISPER_LANGUAGE")
@@ -968,8 +974,7 @@ async fn transcribe_native_wav_inner(wav: &Path) -> Result<String, String> {
         }
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
-    let text = std::fs::read_to_string(&output_txt)
-        .ok()
+    let text = read_voice_transcript_text(&output_txt)
         .unwrap_or(output)
         .trim()
         .to_string();
@@ -1136,9 +1141,7 @@ fn voice_hook_template(kind: &str) -> &'static str {
 /// 빈 텍스트면 None(파일 유지 — 외부 STT의 지연 쓰기 허용).
 #[allow(clippy::collapsible_else_if)]
 fn read_transcript_file(path: &Path, min_modified_ms: u64) -> Option<String> {
-    let text = std::fs::read_to_string(path)
-        .ok()
-        .map(|raw| raw.trim().to_string())?;
+    let text = read_voice_transcript_text(path).map(|raw| raw.trim().to_string())?;
 
     let is_fresh = if min_modified_ms == 0 {
         true
@@ -1180,9 +1183,7 @@ fn read_transcript_file(path: &Path, min_modified_ms: u64) -> Option<String> {
 /// 외부 STT가 중간 결과를 같은 파일에 갱신하는 경우 live preview에 사용한다.
 #[allow(clippy::collapsible_else_if)]
 fn read_partial_transcript_file(path: &Path, min_modified_ms: u64) -> Option<String> {
-    let text = std::fs::read_to_string(path)
-        .ok()
-        .map(|raw| raw.trim().to_string())?;
+    let text = read_voice_transcript_text(path).map(|raw| raw.trim().to_string())?;
 
     let is_fresh = if min_modified_ms == 0 {
         true
@@ -1475,8 +1476,7 @@ pub fn voice_hook_diagnostics() -> Result<VoiceHookDiagnostics, String> {
         .and_then(|meta| meta.modified().ok())
         .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis() as u64);
-    let transcript_preview = std::fs::read_to_string(&transcript_path)
-        .ok()
+    let transcript_preview = read_voice_transcript_text(&transcript_path)
         .map(|raw| raw.split_whitespace().collect::<Vec<_>>().join(" "))
         .map(|trimmed| trimmed.trim().to_string())
         .filter(|text| !text.is_empty());
@@ -1813,6 +1813,24 @@ mod tests {
         let temp = native_model_download_temp_path(&model);
         assert_ne!(temp, model);
         assert!(temp.to_string_lossy().contains("ggml-base.bin.part-"));
+    }
+
+    #[tokio::test]
+    async fn voice_transcript_reader_는_상한_초과_파일을_거부한다() {
+        let _g = AUDIO_TEST_LOCK.lock().await;
+        let dir = std::env::temp_dir().join(format!(
+            "lum_voice_transcript_cap_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("transcript.txt");
+        std::fs::write(&path, vec![b'a'; (MAX_VOICE_TRANSCRIPT_BYTES + 1) as usize]).unwrap();
+        assert!(read_voice_transcript_text(&path).is_none());
+
+        std::fs::write(&path, "ok").unwrap();
+        assert_eq!(read_voice_transcript_text(&path).as_deref(), Some("ok"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

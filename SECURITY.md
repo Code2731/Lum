@@ -45,6 +45,8 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 
 HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF API가 반환한 파일 경로를 쓰기 전에 `path_guard::safe_relative_join`으로 검증해 `..`/절대경로/백슬래시/드라이브·ADS 경로가 모델 디렉터리 밖을 쓰지 못하게 합니다.
 
+공용 `fs_atomic::read_text_limited`는 상한+1바이트만 읽어 metadata 검사 후 읽기(TOCTOU)나 크기 검사 전 전체 읽기로 인한 OOM을 막습니다. RAG 인덱싱·`rag_context_for_file`(2MB), 호출 그래프/repo map 파싱(500KB), 컨텍스트 수집(2MB/1.2MB), ReAct `read_file`(8MB), `lum-mcp-server` `read_file`/`read_file_lines`(8MB), 음성 전사/Whisper 출력 파일(1MB)에 적용됩니다.
+
 ### 2.2 AI 실행 게이트
 
 - **Plan 모드**: 읽기/분석만 허용. 쓰기 도구와 `shell` 실행은 승인 후 Act 모드에서만 가능.
@@ -95,7 +97,7 @@ HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF 
 
 - 설정·메모리·히스토리·LoRA·RAG·세션·워크스페이스·스크립트 저장은 `src-tauri/src/fs_atomic.rs`를 사용합니다.
 - 임시 파일에 쓰고 `fsync` 후 `rename`으로 교체 — 부분 기록/손상 방지.
-- `~/.lum_mcp.json`(MCP 환경 토큰 포함 가능), `~/.lum_skills.json`, `~/.lum_ssh_profiles.json`도 `atomic_write`로 저장하고, LoRA 실행 디렉터리·`config.yaml`은 Unix 0700/0600을 적용합니다.
+- `~/.lum_mcp.json`(MCP 환경 토큰 포함 가능), `~/.lum_skills.json`, `~/.lum_ssh_profiles.json`, `~/.lum_squads.json`도 `atomic_write`로 저장하고, LoRA 실행 디렉터리·`config.yaml`은 Unix 0700/0600을 적용합니다.
 - 워크스페이스 소스 편집(`edit_apply`, ReAct `write_file`/`apply_patch`)도 `atomic_write_preserve_permissions`로 원자 교체합니다 — 기존 파일 권한은 보존하고, 신규 파일은 Unix 0600으로 생성합니다.
 - HuggingFace 모델 다운로드(`mistral_setup`, `models`)는 임시 `.lum-part-*` 파일에 스트리밍 → `Content-Length` 일치 검증(`http_client::verify_download_complete`) → `fsync` → `rename`으로 교체하고, 실패/취소 시 임시 파일·미완성 모델 디렉터리·취소 맵을 정리합니다. 부분·손상 파일이 캐시된 모델로 로드되지 않습니다.
 - 셸 통합용 bash/zsh init 파일은 공용 `/tmp` 고정 경로 대신 사용자 홈의 `~/.lum_shell_init/`(Unix 0700) 아래에 원자 0600 파일로 생성합니다 — 다른 로컬 사용자의 파일 선점·교체를 방지합니다.
@@ -226,11 +228,11 @@ npm run audit:rust
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단
 - `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 공용 HTTPS 리다이렉트 정책(HTTP/메타데이터 차단) + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + 다운로드 길이 불일치 검증
 - `models::tests` — HF 파일 경로 traversal 거부 + HF HTTP 코드 분류
-- `audio::tests` — 보이스 훅 안전 게이트/경로 경계 + Whisper 다운로드 리다이렉트/크기 상한
+- `audio::tests` — 보이스 훅 안전 게이트/경로 경계 + Whisper 다운로드 리다이렉트/크기 상한 + 전사 파일 1MB 상한
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
 - `save_config_*` — 원자 저장/백업 복구
-- `fs_atomic::tests` — 원자 쓰기 잔여물 없음 및 Unix 0700/0600 권한
+- `fs_atomic::tests` — 원자 쓰기 잔여물 없음, Unix 0700/0600 권한, 상한 텍스트 읽기(`read_text_limited`) 크기/UTF-8 검증
 - `react_agent_undo_*` — 백업/복원 정합성
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb 등)
 - `audio::tests` — 보이스 훅 env 명령 안전 게이트 및 스크립트 경로 경계(외부/하위/심볼릭 링크) + Whisper 다운로드 HTTPS 리다이렉트/크기 상한

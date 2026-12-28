@@ -234,7 +234,12 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `mistral_setup.rs` — HF 다운로드/파일 목록 클라이언트에 안전 리다이렉트·타임아웃·8MB JSON 상한 적용.
   - `updater.rs` — GitHub Releases API에 안전 리다이렉트·HTTP 상태 확인·512KB JSON 상한 적용.
   - 회귀 가드 2건 추가(`http_client` 정책 2건, `models` 경로 검증 1건, `audio` 중복 테스트 정리).
-- **검증 기준**: `cargo test --no-default-features` 508 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 200 — 상한 텍스트 읽기 공용화**:
+  - `fs_atomic::read_text_limited(path, max_bytes)` — 상한+1바이트만 읽어 크기/UTF-8 검증(TOCTOU·OOM 방지).
+  - 적용: `rag.rs` 인덱싱·`rag_context_for_file`(2MB), `call_graph.rs`/`repo_map.rs`(500KB), `context.rs`(2MB/1.2MB, package.json/Cargo.toml 1MB), ReAct `read_file`(8MB)과 모듈 import 파서(240KB), `mcp_server.rs` `read_file`/`read_file_lines`(8MB), 음성 전사/Whisper 출력 파일(1MB).
+  - `squad.rs` `~/.lum_squads.json` 저장을 `atomic_write_str`로 전환.
+  - 회귀 가드 2건 추가(`fs_atomic` 상한 읽기, `audio` 전사 상한).
+- **검증 기준**: `cargo test --no-default-features` 510 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

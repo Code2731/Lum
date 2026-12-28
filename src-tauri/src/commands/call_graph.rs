@@ -50,12 +50,12 @@ fn call_query(l: SourceLang) -> &'static str {
 /// (함수 정의 목록, (caller, rel_path, callee) 엣지 목록)
 type FileCallExtract = (Vec<String>, Vec<(String, String, String)>);
 
+/// 호출 그래프 파싱 파일 상한 — 대용량/생성 파일을 읽기 전에 차단해 OOM 방지.
+const MAX_PARSE_FILE_BYTES: u64 = 500_000;
+
 /// 한 파일에서 함수 정의 목록과 (caller, rel_path, callee) 엣지를 추출.
 fn parse_file_for_calls(path: &Path, lang: SourceLang, root: &Path) -> Option<FileCallExtract> {
-    let source = std::fs::read_to_string(path).ok()?;
-    if source.len() > 500_000 {
-        return None;
-    }
+    let source = crate::fs_atomic::read_text_limited(path, MAX_PARSE_FILE_BYTES).ok()?;
     let rel_path = path
         .strip_prefix(root)
         .unwrap_or(path)

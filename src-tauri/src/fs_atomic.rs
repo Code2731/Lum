@@ -7,7 +7,7 @@
 //! Unix에서는 임시 파일을 0600으로 생성해 API 키/토큰이 같은 머신의 다른 사용자에게
 //! 노출되지 않게 한다.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -80,6 +80,23 @@ pub fn atomic_write_preserve_permissions(path: &Path, data: &[u8]) -> std::io::R
 /// 문자열 편의 버전.
 pub fn atomic_write_str(path: &Path, data: &str) -> std::io::Result<()> {
     atomic_write(path, data.as_bytes())
+}
+
+/// 파일을 `max_bytes` 상한 내에서만 읽어 UTF-8 문자열로 반환한다.
+/// metadata 검사 후 `read_to_string`하는 방식과 달리 파일이 커지는 TOCTOU에도
+/// 상한+1바이트만 읽으므로 메모리 소진을 막는다.
+pub fn read_text_limited(path: &Path, max_bytes: u64) -> std::io::Result<String> {
+    let file = std::fs::File::open(path)?;
+    let mut buf = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("파일이 너무 큽니다 (상한 {max_bytes} bytes)"),
+        ));
+    }
+    String::from_utf8(buf).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 /// 디렉터리를 생성하고 Unix에서는 소유자 전용(0700)으로 제한한다.
@@ -181,6 +198,21 @@ mod tests {
                 0o600
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_text_limited_는_상한과_utf8을_검사한다() {
+        let dir = temp_dir("limited");
+        let path = dir.join("text.txt");
+        std::fs::write(&path, "한글").unwrap(); // UTF-8 6 bytes
+        assert_eq!(read_text_limited(&path, 6).unwrap(), "한글");
+        let err = read_text_limited(&path, 5).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("너무 큽니다"), "{err}");
+
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(read_text_limited(&path, 16).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

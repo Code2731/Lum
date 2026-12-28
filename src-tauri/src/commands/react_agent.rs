@@ -1461,14 +1461,11 @@ fn parse_module_imports_from_file(path: &Path, max_imports: usize) -> Vec<String
     if max_imports == 0 {
         return imports;
     }
-    let content = match std::fs::read_to_string(path) {
+    // 과도하게 큰 파일은 상한 읽기로 거부 — 모듈 컨텍스트 추출 비용/메모리 절감.
+    let content = match crate::fs_atomic::read_text_limited(path, 240_000) {
         Ok(v) => v,
         Err(_) => return imports,
     };
-    // 과도하게 큰 파일은 모듈 컨텍스트 추출 비용을 줄이기 위해 상단 일부만 스캔.
-    if content.len() > 240_000 {
-        return imports;
-    }
 
     let mut seen = std::collections::HashSet::new();
     for line in content.lines().take(220) {
@@ -2778,8 +2775,11 @@ fn read_file_tool(path: &str, cwd: &str) -> String {
             );
         }
     }
-    match std::fs::read_to_string(&safe) {
+    match crate::fs_atomic::read_text_limited(&safe, MAX_TOOL_READ_BYTES) {
         Ok(content) => truncate(&content),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            format!("파일 읽기 거부: {e}")
+        }
         Err(e) => format!("파일 읽기 실패: {e}"),
     }
 }

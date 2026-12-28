@@ -341,7 +341,7 @@ fn tool_read_file(args: &Value) -> Result<Vec<Value>, String> {
             meta.len()
         ));
     }
-    let content = std::fs::read_to_string(&safe)
+    let content = tauri_app_lib::fs_atomic::read_text_limited(&safe, MAX_READ_BYTES)
         .map_err(|e| format!("read_file failed for '{path}': {e}"))?;
     Ok(vec![json!({ "type": "text", "text": content })])
 }
@@ -389,7 +389,7 @@ fn tool_read_file_lines(args: &Value) -> Result<Vec<Value>, String> {
         .get("end_line")
         .and_then(|v| v.as_u64())
         .map(|n| n as usize);
-    let content = std::fs::read_to_string(&safe)
+    let content = tauri_app_lib::fs_atomic::read_text_limited(&safe, MAX_READ_BYTES)
         .map_err(|e| format!("read_file_lines failed for '{path}': {e}"))?;
     let lines: Vec<&str> = content.lines().collect();
     let lo = start.saturating_sub(1).min(lines.len());

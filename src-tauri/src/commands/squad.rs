@@ -43,7 +43,7 @@ fn load_store() -> Store {
 
 fn save_store(store: &Store) -> Result<(), String> {
     let json = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
-    std::fs::write(squads_path(), json).map_err(|e| e.to_string())
+    crate::fs_atomic::atomic_write_str(&squads_path(), &json).map_err(|e| e.to_string())
 }
 
 fn unix_now() -> u64 {

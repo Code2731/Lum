@@ -76,7 +76,7 @@ fn append_file(path: &Path, buf: &mut String, total: &mut usize) {
     if meta.len() > MAX_CONTEXT_FILE_BYTES {
         return;
     }
-    let Ok(content) = std::fs::read_to_string(path) else {
+    let Ok(content) = crate::fs_atomic::read_text_limited(path, MAX_CONTEXT_FILE_BYTES) else {
         return;
     };
     let header = format!("\n### {}\n```{}\n", path.display(), ext);
@@ -230,7 +230,8 @@ pub fn read_text_file(path: String, cwd: Option<String>) -> Result<String, Strin
         return Err(format!("파일이 너무 큽니다: {} bytes", metadata.len()));
     }
 
-    std::fs::read_to_string(&resolved).map_err(|e| format!("읽기 실패: {e}"))
+    crate::fs_atomic::read_text_limited(&resolved, MAX_READ_TEXT_FILE_BYTES as u64)
+        .map_err(|e| format!("읽기 실패: {e}"))
 }
 
 /// 경로(파일 or 디렉토리)를 읽어 AI 컨텍스트 문자열로 반환.
@@ -310,7 +311,8 @@ pub fn get_project_context(cwd: String) -> String {
 }
 
 fn read_node_context(dir: &Path) -> Option<String> {
-    let content = std::fs::read_to_string(dir.join("package.json")).ok()?;
+    let content =
+        crate::fs_atomic::read_text_limited(&dir.join("package.json"), 1024 * 1024).ok()?;
     let json = serde_json::from_str::<serde_json::Value>(&content).ok()?;
     let name = json["name"].as_str().unwrap_or("");
     let scripts: Vec<&str> = json["scripts"]
@@ -394,7 +396,7 @@ pub fn parent_directory(path: String) -> Option<String> {
 }
 
 fn read_cargo_context(dir: &Path) -> Option<String> {
-    let content = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+    let content = crate::fs_atomic::read_text_limited(&dir.join("Cargo.toml"), 1024 * 1024).ok()?;
     let name = content
         .lines()
         .find(|l| l.trim_start().starts_with("name"))
