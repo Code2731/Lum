@@ -97,7 +97,13 @@ async fn hf_download_file(
     use tokio::io::AsyncWriteExt;
 
     let url = format!("https://huggingface.co/{repo_id}/resolve/main/{filename}");
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .read_timeout(std::time::Duration::from_secs(60))
+        .redirect(crate::http_client::https_redirect_policy(5))
+        .user_agent("LUM-Terminal")
+        .build()
+        .map_err(|e| LumError::AiEngine(e.to_string()))?;
     let mut req = client.get(&url);
     if let Some(t) = token {
         if !t.is_empty() {
@@ -194,7 +200,13 @@ async fn hf_download_file(
 /// HF API에서 repo 파일 목록 조회 — BF16 전체 다운로드 시 사용.
 async fn hf_list_repo_files(repo_id: &str, token: Option<&str>) -> Result<Vec<String>> {
     let url = format!("https://huggingface.co/api/models/{repo_id}");
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(60))
+        .redirect(crate::http_client::https_redirect_policy(5))
+        .user_agent("LUM-Terminal")
+        .build()
+        .map_err(|e| LumError::AiEngine(e.to_string()))?;
     let mut req = client.get(&url);
     if let Some(t) = token {
         if !t.is_empty() {
@@ -212,10 +224,12 @@ async fn hf_list_repo_files(repo_id: &str, token: Option<&str>) -> Result<Vec<St
             repo_id
         )));
     }
-    let json: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| LumError::AiEngine(e.to_string()))?;
+    let json: serde_json::Value = crate::http_client::read_json_limited(
+        resp,
+        crate::commands::models::HF_API_RESPONSE_LIMIT_BYTES,
+    )
+    .await
+    .map_err(LumError::AiEngine)?;
     let files = json["siblings"]
         .as_array()
         .map(|arr| {

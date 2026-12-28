@@ -8,6 +8,7 @@ use serde::Serialize;
 use std::time::Duration;
 
 const GITHUB_API: &str = "https://api.github.com/repos/Code2731/Lum/releases/latest";
+const UPDATE_API_RESPONSE_LIMIT_BYTES: usize = 512 * 1024;
 
 #[derive(Serialize)]
 pub struct VersionInfo {
@@ -24,18 +25,21 @@ pub async fn check_for_update() -> Result<VersionInfo, String> {
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
+        .redirect(crate::http_client::https_redirect_policy(5))
         .user_agent("LUM-Terminal")
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp: serde_json::Value = client
+    let response = client
         .get(GITHUB_API)
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
         .map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub Releases API 오류: {}", response.status()));
+    }
+    let resp: serde_json::Value =
+        crate::http_client::read_json_limited(response, UPDATE_API_RESPONSE_LIMIT_BYTES).await?;
 
     let tag = resp["tag_name"]
         .as_str()

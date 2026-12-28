@@ -266,14 +266,6 @@ fn native_model_download_temp_path(model: &Path) -> PathBuf {
     model.with_extension(format!("bin.part-{}-{}", std::process::id(), now_ms()))
 }
 
-/// Whisper 모델 리다이렉트는 HTTPS + 메타데이터/SSRF 차단 호스트만 허용한다.
-fn is_allowed_whisper_redirect_url(raw: &str) -> bool {
-    let Ok(url) = reqwest::Url::parse(raw) else {
-        return false;
-    };
-    url.scheme() == "https" && crate::commands::config::validate_ai_base_url(raw).is_ok()
-}
-
 /// 누적 바이트 + 다음 청크가 상한을 넘지 않는지(오버플로 포화 포함).
 fn whisper_model_size_allowed(downloaded: u64, incoming: usize, limit: u64) -> bool {
     downloaded.saturating_add(incoming as u64) <= limit
@@ -281,19 +273,12 @@ fn whisper_model_size_allowed(downloaded: u64, incoming: usize, limit: u64) -> b
 
 fn whisper_download_client() -> Result<reqwest::Client, String> {
     // 기본 reqwest 정책은 https→http 다운그레이드/메타데이터 리다이렉트도 추적한다.
-    let policy = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() >= MAX_WHISPER_DOWNLOAD_REDIRECTS {
-            return attempt.error("Whisper 모델 다운로드 리다이렉트 횟수 초과");
-        }
-        if !is_allowed_whisper_redirect_url(attempt.url().as_str()) {
-            return attempt.error("허용되지 않은 Whisper 모델 다운로드 리다이렉트");
-        }
-        attempt.follow()
-    });
     reqwest::Client::builder()
         .connect_timeout(WHISPER_DOWNLOAD_CONNECT_TIMEOUT)
         .read_timeout(WHISPER_DOWNLOAD_READ_TIMEOUT)
-        .redirect(policy)
+        .redirect(crate::http_client::https_redirect_policy(
+            MAX_WHISPER_DOWNLOAD_REDIRECTS,
+        ))
         .user_agent("LUM-Terminal")
         .build()
         .map_err(|e| {
@@ -1828,23 +1813,6 @@ mod tests {
         let temp = native_model_download_temp_path(&model);
         assert_ne!(temp, model);
         assert!(temp.to_string_lossy().contains("ggml-base.bin.part-"));
-    }
-
-    #[tokio::test]
-    async fn whisper_리다이렉트_정책은_https_비메타데이터만_허용한다() {
-        assert!(is_allowed_whisper_redirect_url(
-            "https://cdn-lfs.huggingface.co/model.bin"
-        ));
-        assert!(!is_allowed_whisper_redirect_url(
-            "http://cdn-lfs.huggingface.co/model.bin"
-        ));
-        assert!(!is_allowed_whisper_redirect_url(
-            "https://169.254.169.254/latest/meta-data"
-        ));
-        assert!(!is_allowed_whisper_redirect_url(
-            "https://metadata.google.internal/computeMetadata"
-        ));
-        assert!(!is_allowed_whisper_redirect_url("file:///etc/passwd"));
     }
 
     #[tokio::test]

@@ -228,7 +228,13 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `audio::ensure_native_whisper_model` — 리다이렉트는 HTTPS + 비메타데이터 호스트 최대 5회만 추적, 연결 15초/읽기 30초 타임아웃, Content-Length·스트림 누적 4GiB 상한.
   - `~/.lum_whisper`·`models` Unix 0700, 임시 `.part-*` 파일 생성 시점 `0600`, `flush`→`fsync`→rename, 실패·rename 실패 시 임시 파일 삭제.
   - `audio::tests` 3건 추가(리다이렉트 정책/HTTP 리다이렉트 미추적/크기 상한 경계).
-- **검증 기준**: `cargo test --no-default-features` 506 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 199 — 공용 HTTPS 리다이렉트 정책·HF 다운로드 강화**:
+  - `http_client::https_redirect_policy`/`is_allowed_https_redirect_url`/`read_json_limited` 공용화 — HTTPS + 비메타데이터 호스트, 최대 5회 리다이렉트, 응답 상한 JSON 파싱. Whisper 다운로드도 공용 정책으로 전환.
+  - `models.rs` — 상태 확인/API/다운로드 클라이언트에 안전 리다이렉트·타임아웃(30초/60초 읽기) 적용, HF API JSON 8MB 상한, 다운로드 전 `path_guard::safe_relative_join`으로 모든 HF 파일 경로 검증(경로 traversal 차단).
+  - `mistral_setup.rs` — HF 다운로드/파일 목록 클라이언트에 안전 리다이렉트·타임아웃·8MB JSON 상한 적용.
+  - `updater.rs` — GitHub Releases API에 안전 리다이렉트·HTTP 상태 확인·512KB JSON 상한 적용.
+  - 회귀 가드 2건 추가(`http_client` 정책 2건, `models` 경로 검증 1건, `audio` 중복 테스트 정리).
+- **검증 기준**: `cargo test --no-default-features` 508 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

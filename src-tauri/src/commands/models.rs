@@ -12,6 +12,10 @@ use tokio::io::AsyncWriteExt;
 
 pub type DownloadCancelMap = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 
+/// HF API(파일 목록) 응답 본문 상한 — 비정상적으로 큰 응답으로 인한 메모리 소진 방지.
+pub(crate) const HF_API_RESPONSE_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+const HF_DOWNLOAD_MAX_REDIRECTS: usize = 5;
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct LocalModel {
     pub id: String,
@@ -34,6 +38,11 @@ struct HfFileEntry {
     #[serde(rename = "type")]
     file_type: String,
     path: String,
+}
+
+/// HF API가 반환한 파일 경로를 모델 디렉터리 안전 경로로 변환한다.
+fn model_file_destination(out_dir: &std::path::Path, rel_path: &str) -> Result<PathBuf> {
+    crate::path_guard::safe_relative_join(out_dir, rel_path).map_err(LumError::Security)
 }
 
 fn models_dir() -> Result<PathBuf> {
@@ -118,6 +127,10 @@ pub async fn check_repo_status(repos: Vec<RepoQuery>) -> Result<Vec<RepoStatus>>
     let client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(15))
+        .redirect(crate::http_client::https_redirect_policy(
+            HF_DOWNLOAD_MAX_REDIRECTS,
+        ))
+        .user_agent("LUM-Terminal")
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -240,10 +253,19 @@ pub async fn download_model(
     let api_client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(30))
         .timeout(std::time::Duration::from_secs(60))
+        .redirect(crate::http_client::https_redirect_policy(
+            HF_DOWNLOAD_MAX_REDIRECTS,
+        ))
+        .user_agent("LUM-Terminal")
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
     let dl_client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(30))
+        .read_timeout(std::time::Duration::from_secs(60))
+        .redirect(crate::http_client::https_redirect_policy(
+            HF_DOWNLOAD_MAX_REDIRECTS,
+        ))
+        .user_agent("LUM-Terminal")
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
@@ -280,10 +302,10 @@ pub async fn download_model(
         )));
     }
 
-    let files: Vec<HfFileEntry> = resp
-        .json()
-        .await
-        .map_err(|e| LumError::Network(format!("파일 목록 파싱 실패: {}", e)))?;
+    let files: Vec<HfFileEntry> =
+        crate::http_client::read_json_limited(resp, HF_API_RESPONSE_LIMIT_BYTES)
+            .await
+            .map_err(|e| LumError::Network(format!("파일 목록 파싱 실패: {}", e)))?;
 
     let file_entries: Vec<&HfFileEntry> = files.iter().filter(|f| f.file_type == "file").collect();
     if file_entries.is_empty() {
@@ -294,7 +316,21 @@ pub async fn download_model(
         )));
     }
 
-    for file_entry in &file_entries {
+    // 다운로드 전에 모든 파일 경로를 검증 — HF 응답이 `..`/절대경로/백슬래시로
+    // 모델 디렉터리 밖을 가리키면 아무 파일도 쓰기 전에 중단한다.
+    let mut planned: Vec<(&HfFileEntry, PathBuf)> = Vec::with_capacity(file_entries.len());
+    for entry in file_entries {
+        match model_file_destination(&out_dir, &entry.path) {
+            Ok(out_path) => planned.push((entry, out_path)),
+            Err(e) => {
+                let _ = tokio::fs::remove_dir_all(&out_dir).await;
+                cleanup(&cancel_map);
+                return Err(e);
+            }
+        }
+    }
+
+    for (file_entry, out_path) in &planned {
         if cancel_flag.load(Ordering::Relaxed) {
             let _ = tokio::fs::remove_dir_all(&out_dir).await;
             cleanup(&cancel_map);
@@ -302,12 +338,7 @@ pub async fn download_model(
             return Ok(());
         }
 
-        let file_name = file_entry
-            .path
-            .split('/')
-            .next_back()
-            .unwrap_or(&file_entry.path)
-            .to_string();
+        let file_name = file_entry.path.clone();
         let file_url = format!(
             "https://huggingface.co/{}/resolve/{}/{}",
             repo_id, rev, file_entry.path
@@ -341,8 +372,17 @@ pub async fn download_model(
 
         let expected_len = response.content_length();
         let total = expected_len.unwrap_or(0);
-        let out_path = out_dir.join(&file_name);
-        let tmp_path = out_dir.join(format!(".{}.lum-part-{}", file_name, std::process::id()));
+        if let Some(parent) = out_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| LumError::Io(e.to_string()))?;
+        }
+        let tmp_name = out_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("download");
+        let tmp_path =
+            out_path.with_file_name(format!(".{}.lum-part-{}", tmp_name, std::process::id()));
         let mut cancelled = false;
         let write_result: Result<()> = async {
             let mut file = tokio::fs::File::create(&tmp_path)
@@ -391,7 +431,7 @@ pub async fn download_model(
                 .await
                 .map_err(|e| LumError::Io(e.to_string()))?;
             drop(file);
-            tokio::fs::rename(&tmp_path, &out_path)
+            tokio::fs::rename(&tmp_path, out_path)
                 .await
                 .map_err(|e| LumError::Io(format!("모델 파일 교체 실패: {e}")))?;
             let _ = app.emit(
@@ -442,6 +482,23 @@ mod tests {
         // 만약 둘 중 하나만 분기되면 사용자에게 잘못된 안내 (사라짐 vs 게이트).
         assert_eq!(classify_repo_http_code(401), "gated");
         assert_eq!(classify_repo_http_code(403), "gated");
+    }
+
+    #[test]
+    fn model_file_destination_는_경로_traversal을_거부한다() {
+        let base = std::path::Path::new("/tmp/models/org--repo");
+        assert_eq!(
+            model_file_destination(base, "config.json").unwrap(),
+            base.join("config.json")
+        );
+        assert_eq!(
+            model_file_destination(base, "sub/model.safetensors").unwrap(),
+            base.join("sub").join("model.safetensors")
+        );
+        assert!(model_file_destination(base, "../evil.txt").is_err());
+        assert!(model_file_destination(base, "/etc/passwd").is_err());
+        assert!(model_file_destination(base, "a\\b.txt").is_err());
+        assert!(model_file_destination(base, "a/../../evil.txt").is_err());
     }
 
     #[test]
