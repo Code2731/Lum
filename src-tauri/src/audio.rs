@@ -217,6 +217,11 @@ const DEFAULT_WHISPER_MODEL_DOWNLOAD_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
 // whisper.cpp models/README.md의 ggml-base.bin 공개 SHA-1.
 const DEFAULT_WHISPER_MODEL_SHA1: &str = "465707469ff3a37a2b9b8d8f89f2f99de7299dac";
+/// Whisper 모델 다운로드 상한 — 악성/오설정 서버의 디스크 고갈 방지(최대 large-v3급 포함 여유).
+const MAX_WHISPER_MODEL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_WHISPER_DOWNLOAD_REDIRECTS: usize = 5;
+const WHISPER_DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const WHISPER_DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn whisper_language() -> String {
     std::env::var("LUM_WHISPER_LANGUAGE")
@@ -259,6 +264,44 @@ fn native_model_expected_sha1(url: &str) -> Option<&'static str> {
 
 fn native_model_download_temp_path(model: &Path) -> PathBuf {
     model.with_extension(format!("bin.part-{}-{}", std::process::id(), now_ms()))
+}
+
+/// Whisper 모델 리다이렉트는 HTTPS + 메타데이터/SSRF 차단 호스트만 허용한다.
+fn is_allowed_whisper_redirect_url(raw: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(raw) else {
+        return false;
+    };
+    url.scheme() == "https" && crate::commands::config::validate_ai_base_url(raw).is_ok()
+}
+
+/// 누적 바이트 + 다음 청크가 상한을 넘지 않는지(오버플로 포화 포함).
+fn whisper_model_size_allowed(downloaded: u64, incoming: usize, limit: u64) -> bool {
+    downloaded.saturating_add(incoming as u64) <= limit
+}
+
+fn whisper_download_client() -> Result<reqwest::Client, String> {
+    // 기본 reqwest 정책은 https→http 다운그레이드/메타데이터 리다이렉트도 추적한다.
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= MAX_WHISPER_DOWNLOAD_REDIRECTS {
+            return attempt.error("Whisper 모델 다운로드 리다이렉트 횟수 초과");
+        }
+        if !is_allowed_whisper_redirect_url(attempt.url().as_str()) {
+            return attempt.error("허용되지 않은 Whisper 모델 다운로드 리다이렉트");
+        }
+        attempt.follow()
+    });
+    reqwest::Client::builder()
+        .connect_timeout(WHISPER_DOWNLOAD_CONNECT_TIMEOUT)
+        .read_timeout(WHISPER_DOWNLOAD_READ_TIMEOUT)
+        .redirect(policy)
+        .user_agent("LUM-Terminal")
+        .build()
+        .map_err(|e| {
+            voice_error(
+                "MODEL_DOWNLOAD_CLIENT_FAILED",
+                format!("다운로드 클라이언트 생성 실패: {e}"),
+            )
+        })
 }
 
 async fn ensure_native_whisper_model(app: Option<&tauri::AppHandle>) -> Result<(), String> {
@@ -304,7 +347,14 @@ async fn ensure_native_whisper_model(app: Option<&tauri::AppHandle>) -> Result<(
             "Whisper 모델 저장 경로의 상위 폴더를 찾지 못했습니다.",
         )
     })?;
-    tokio::fs::create_dir_all(parent).await.map_err(|e| {
+    // ~/.lum_whisper 와 models 하위 폴더 모두 Unix 0700으로 제한.
+    crate::fs_atomic::ensure_private_dir(&voice_hook_base_dir()).map_err(|e| {
+        voice_error(
+            "MODEL_DIR_CREATE_FAILED",
+            format!("Whisper 모델 폴더 생성 실패: {e}"),
+        )
+    })?;
+    crate::fs_atomic::ensure_private_dir(parent).map_err(|e| {
         voice_error(
             "MODEL_DIR_CREATE_FAILED",
             format!("Whisper 모델 폴더 생성 실패: {e}"),
@@ -312,15 +362,7 @@ async fn ensure_native_whisper_model(app: Option<&tauri::AppHandle>) -> Result<(
     })?;
 
     let url = native_model_download_url();
-    let response = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| {
-            voice_error(
-                "MODEL_DOWNLOAD_CLIENT_FAILED",
-                format!("다운로드 클라이언트 생성 실패: {e}"),
-            )
-        })?
+    let response = whisper_download_client()?
         .get(&url)
         .send()
         .await
@@ -344,9 +386,25 @@ async fn ensure_native_whisper_model(app: Option<&tauri::AppHandle>) -> Result<(
             "Whisper 모델 다운로드가 비어 있습니다.",
         ));
     }
+    if total_bytes.is_some_and(|len| len > MAX_WHISPER_MODEL_BYTES) {
+        return Err(voice_error(
+            "MODEL_DOWNLOAD_TOO_LARGE",
+            format!(
+                "Whisper 모델이 너무 큽니다 (상한 {} bytes).",
+                MAX_WHISPER_MODEL_BYTES
+            ),
+        ));
+    }
 
     let temp = native_model_download_temp_path(&model);
-    let mut output = tokio::fs::File::create(&temp).await.map_err(|e| {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        // 모델 임시 파일은 생성 시점부터 소유자 전용 0600.
+        options.mode(0o600);
+    }
+    let mut output = options.open(&temp).await.map_err(|e| {
         voice_error(
             "MODEL_DOWNLOAD_WRITE_FAILED",
             format!("임시 모델 파일 생성 실패: {e}"),
@@ -364,6 +422,15 @@ async fn ensure_native_whisper_model(app: Option<&tauri::AppHandle>) -> Result<(
                     format!("Whisper 모델 다운로드 중단: {e}"),
                 )
             })?;
+            if !whisper_model_size_allowed(downloaded_bytes, chunk.len(), MAX_WHISPER_MODEL_BYTES) {
+                return Err(voice_error(
+                    "MODEL_DOWNLOAD_TOO_LARGE",
+                    format!(
+                        "Whisper 모델이 너무 큽니다 (상한 {} bytes).",
+                        MAX_WHISPER_MODEL_BYTES
+                    ),
+                ));
+            }
             output.write_all(&chunk).await.map_err(|e| {
                 voice_error(
                     "MODEL_DOWNLOAD_WRITE_FAILED",
@@ -386,6 +453,12 @@ async fn ensure_native_whisper_model(app: Option<&tauri::AppHandle>) -> Result<(
             voice_error(
                 "MODEL_DOWNLOAD_WRITE_FAILED",
                 format!("모델 파일 저장 실패: {e}"),
+            )
+        })?;
+        output.sync_all().await.map_err(|e| {
+            voice_error(
+                "MODEL_DOWNLOAD_WRITE_FAILED",
+                format!("모델 파일 동기화 실패: {e}"),
             )
         })?;
         if downloaded_bytes == 0 {
@@ -420,12 +493,14 @@ async fn ensure_native_whisper_model(app: Option<&tauri::AppHandle>) -> Result<(
         let _ = tokio::fs::remove_file(&temp).await;
         return Err(err);
     }
-    tokio::fs::rename(&temp, &model).await.map_err(|e| {
-        voice_error(
+    if let Err(e) = tokio::fs::rename(&temp, &model).await {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(voice_error(
             "MODEL_DOWNLOAD_FINALIZE_FAILED",
             format!("Whisper 모델 저장 완료 처리 실패: {e}"),
-        )
-    })
+        ));
+    }
+    Ok(())
 }
 
 fn native_max_samples() -> usize {
@@ -1753,6 +1828,68 @@ mod tests {
         let temp = native_model_download_temp_path(&model);
         assert_ne!(temp, model);
         assert!(temp.to_string_lossy().contains("ggml-base.bin.part-"));
+    }
+
+    #[tokio::test]
+    async fn whisper_리다이렉트_정책은_https_비메타데이터만_허용한다() {
+        assert!(is_allowed_whisper_redirect_url(
+            "https://cdn-lfs.huggingface.co/model.bin"
+        ));
+        assert!(!is_allowed_whisper_redirect_url(
+            "http://cdn-lfs.huggingface.co/model.bin"
+        ));
+        assert!(!is_allowed_whisper_redirect_url(
+            "https://169.254.169.254/latest/meta-data"
+        ));
+        assert!(!is_allowed_whisper_redirect_url(
+            "https://metadata.google.internal/computeMetadata"
+        ));
+        assert!(!is_allowed_whisper_redirect_url("file:///etc/passwd"));
+    }
+
+    #[tokio::test]
+    async fn whisper_모델_크기_상한은_경계에서_정확하다() {
+        let limit = 1024;
+        assert!(whisper_model_size_allowed(0, 0, limit));
+        assert!(whisper_model_size_allowed(limit - 1, 1, limit));
+        assert!(!whisper_model_size_allowed(limit, 1, limit));
+        assert!(!whisper_model_size_allowed(u64::MAX, 1, limit));
+    }
+
+    #[tokio::test]
+    async fn whisper_다운로드_클라이언트는_http_리다이렉트를_따르지_않는다() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let _g = AUDIO_TEST_LOCK.lock().await;
+        let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target.local_addr().unwrap();
+        let redirector = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirector_addr = redirector.local_addr().unwrap();
+        let redirect_task = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = redirector.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://{target_addr}/evil.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let client = whisper_download_client().expect("client should build");
+        let result = client
+            .get(format!("http://{redirector_addr}/start"))
+            .send()
+            .await;
+        assert!(result.is_err(), "http 리다이렉트는 거부되어야 함");
+
+        let followed = tokio::time::timeout(Duration::from_millis(200), target.accept()).await;
+        assert!(
+            followed.is_err(),
+            "리다이렉트 대상으로 요청이 추적되면 안 됨"
+        );
+        redirect_task.abort();
     }
 
     #[tokio::test]

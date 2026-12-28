@@ -224,7 +224,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `scripts/check-workflows.mjs` (`npm run check:workflows`) — 모든 워크플로 `uses:`가 40자 커밋 SHA인지 검사(로컬 `./` 액션 및 `@sha256` docker 다이제스트 허용). `dtolnay/rust-toolchain`은 `with: toolchain:` 명시도 필수.
   - CI·릴리스 `quality` 잡에 `check:workflows` 연결, 4개 `rust-toolchain` 스텝에 `toolchain: stable` 명시.
   - `scripts/check-workflows.test.mjs` 6건 추가.
-- **검증 기준**: `cargo test --no-default-features` 503 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 198 — Whisper 모델 다운로드 방어 강화**:
+  - `audio::ensure_native_whisper_model` — 리다이렉트는 HTTPS + 비메타데이터 호스트 최대 5회만 추적, 연결 15초/읽기 30초 타임아웃, Content-Length·스트림 누적 4GiB 상한.
+  - `~/.lum_whisper`·`models` Unix 0700, 임시 `.part-*` 파일 생성 시점 `0600`, `flush`→`fsync`→rename, 실패·rename 실패 시 임시 파일 삭제.
+  - `audio::tests` 3건 추가(리다이렉트 정책/HTTP 리다이렉트 미추적/크기 상한 경계).
+- **검증 기준**: `cargo test --no-default-features` 506 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

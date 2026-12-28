@@ -86,6 +86,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - 모든 AI 백엔드·임베딩 HTTP 클라이언트는 `http_client::ai_client_builder`를 사용해 리다이렉트를 따르지 않습니다(`redirect(Policy::none())`) — 초기 URL 검증 후 악성 백엔드가 302로 클라우드 메타데이터/내부 주소를 호출하게 하는 SSRF 우회를 차단합니다.
 - LAN LLM 검색은 사용자가 버튼을 눌렀을 때만 수행되며, 감지된 로컬 IPv4가 RFC1918 사설 대역(`10/8`, `172.16/12`, `192.168/16`)일 때만 해당 `/24`에 짧은 타임아웃으로 probe합니다. 공인 IP 인터페이스에서는 검색을 거부합니다.
   - probe 클라이언트는 리다이렉트를 따르지 않고(`Policy::none()`), 시스템 프록시를 무시하며(`no_proxy()`), 응답 본문을 1MB로 제한합니다 — 악성 LAN 호스트의 메타데이터 리다이렉트/대용량 응답 차단.
+- Whisper 모델 다운로드(`audio::ensure_native_whisper_model`)는 HTTPS만 허용하고 리다이렉트는 HTTPS + 비메타데이터 호스트로 최대 5회만 추적합니다. 연결/읽기 타임아웃(15초/30초)과 응답 **4GiB 상한**(Content-Length + 스트림 누적 검사)을 적용해 http 다운그레이드·메타데이터 SSRF·무한 다운로드를 차단합니다.
 
 ### 2.6 저장 무결성
 
@@ -98,6 +99,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
 - Healing dataset append/export/rewrite(망각)와 ReAct 백업도 Unix에서 `0600` 파일·`0700` 디렉터리로 제한합니다. export·rewrite와 백업 manifest는 `atomic_write`를 사용합니다.
 - 음성 녹음 데이터도 Unix에서 `~/.lum_whisper`·`recordings` 디렉터리를 `0700`, 녹음 WAV와 기본 훅 템플릿 파일을 `0600`으로 생성합니다.
+- Whisper 모델 저장 폴더(`~/.lum_whisper/models`)도 Unix `0700`으로 제한하고, `.part-*` 임시 모델 파일은 생성 시점부터 `0600`으로 만들어 flush·`fsync` 후 rename합니다. 실패·rename 실패 시 임시 파일을 삭제합니다.
 - 설정 파일 손상 시 `.bak` 백업으로 복구합니다.
 
 ### 2.7 ReAct 변경 백업·되돌리기
@@ -226,7 +228,7 @@ npm run audit:rust
 - `fs_atomic::tests` — 원자 쓰기 잔여물 없음 및 Unix 0700/0600 권한
 - `react_agent_undo_*` — 백업/복원 정합성
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb 등)
-- `audio::tests` — 보이스 훅 env 명령 안전 게이트 및 스크립트 경로 경계(외부/하위/심볼릭 링크)
+- `audio::tests` — 보이스 훅 env 명령 안전 게이트 및 스크립트 경로 경계(외부/하위/심볼릭 링크) + Whisper 다운로드 HTTPS 리다이렉트/크기 상한
 - `test_runner::tests` — 악성 `scripts.test` 자동 감지 제외, 위험한 사용자 지정 테스트 명령 거부
 - `navigation_guard::tests` — 앱 origin만 허용, 디버그 dev 서버 한정, 외부/위장 호스트/위험 스킴 차단
 - `markdownLinks.test.ts` — Markdown href 스킴 허용/차단(javascript:, data:, file:, 제어문자)
