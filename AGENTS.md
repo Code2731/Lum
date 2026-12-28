@@ -220,7 +220,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 196 — GitHub Actions SHA 고정**:
   - `ci.yml`, `release.yml`, `security-audit.yml`의 모든 `uses:`를 커밋 SHA로 고정(버전 주석 유지) — 태그 이동/탈취 공급망 공격 방지.
   - YAML 파싱 검증 완료. `dtolnay/rust-toolchain@stable`도 현재 stable SHA로 고정되어 Rust 업데이트 시 수동 SHA 갱신 필요.
-- **검증 기준**: `cargo test --no-default-features` 503 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
+- **Phase 197 — 워크플로 공급망 회귀 가드**:
+  - `scripts/check-workflows.mjs` (`npm run check:workflows`) — 모든 워크플로 `uses:`가 40자 커밋 SHA인지 검사(로컬 `./` 액션 및 `@sha256` docker 다이제스트 허용). `dtolnay/rust-toolchain`은 `with: toolchain:` 명시도 필수.
+  - CI·릴리스 `quality` 잡에 `check:workflows` 연결, 4개 `rust-toolchain` 스텝에 `toolchain: stable` 명시.
+  - `scripts/check-workflows.test.mjs` 6건 추가.
+- **검증 기준**: `cargo test --no-default-features` 503 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

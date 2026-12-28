@@ -35,6 +35,9 @@ jobs:
       - name: Version Consistency
         run: npm run check:version
 
+      - name: Workflow Supply Chain Check
+        run: npm run check:workflows
+
       - name: MVP Readiness Check
         run: npm run mvp:readiness
 
@@ -48,6 +51,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Install System Dependencies (Linux)

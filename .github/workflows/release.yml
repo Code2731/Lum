@@ -37,6 +37,9 @@ jobs:
         shell: bash
         run: node scripts/check-version.mjs --tag "$RELEASE_TAG"
 
+      - name: Workflow Supply Chain Check
+        run: npm run check:workflows
+
       - name: Lint Frontend
         run: npm run lint
 
@@ -55,6 +58,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Install System Dependencies (Linux)
@@ -171,6 +175,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || matrix.platform == 'macos-13' && 'x86_64-apple-darwin' || '' }}
 
       - name: Install Linux build dependencies

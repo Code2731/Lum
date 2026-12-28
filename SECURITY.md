@@ -126,6 +126,7 @@ RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일
 - 태그 릴리스는 `quality` 잡에서 CI와 동일한 게이트(npm audit, 버전 검사, lint, MVP readiness, Vitest, build/번들 크기, fmt, clippy, `cargo test --no-default-features`, `cargo-audit`, Playwright E2E)를 통과한 뒤에만 플랫폼 빌드를 시작합니다 (`needs: quality`).
 - `.github/workflows/security-audit.yml`이 매주 월요일 03:00 UTC에 `npm audit --omit=dev --audit-level=high`와 `npm run audit:rust`를 실행해 새 advisory를 정기 점검합니다.
 - 모든 GitHub Actions(`checkout`, `setup-node`, `rust-toolchain`, `rust-cache`, `install-action`, `tauri-action`)은 이동 태그 대신 **커밋 SHA**로 고정해 태그 탈취/이동 공급망 공격을 방지합니다(업데이트는 SHA를 의도적으로 갱신).
+- `npm run check:workflows`가 CI·릴리스 품질 게이트에서 모든 워크플로 `uses:`가 40자 커밋 SHA인지 검사하고, `dtolnay/rust-toolchain`은 `toolchain:` 입력을 명시하도록 강제해 SHA 고정 회귀를 막습니다.
 - 릴리스 바이너리는 가능한 한 코드 서명/공증을 적용하는 것을 권장합니다(플랫폼별 후속 작업).
 
 ### 2.10 로컬 데이터 위치
