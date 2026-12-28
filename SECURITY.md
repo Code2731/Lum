@@ -92,6 +92,7 @@ HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF 
   - probe 클라이언트는 리다이렉트를 따르지 않고(`Policy::none()`), 시스템 프록시를 무시하며(`no_proxy()`), 응답 본문을 1MB로 제한합니다 — 악성 LAN 호스트의 메타데이터 리다이렉트/대용량 응답 차단.
 - Whisper 모델 다운로드(`audio::ensure_native_whisper_model`)는 HTTPS만 허용하고 리다이렉트는 HTTPS + 비메타데이터 호스트로 최대 5회만 추적합니다. 연결/읽기 타임아웃(15초/30초)과 응답 **4GiB 상한**(Content-Length + 스트림 누적 검사)을 적용해 http 다운그레이드·메타데이터 SSRF·무한 다운로드를 차단합니다.
 - 공용 `http_client::https_redirect_policy`(HTTPS + 비메타데이터 호스트, 횟수 제한)를 HF 모델 다운로드/상태 확인(`models.rs`, `mistral_setup.rs`)과 업데이트 확인(`updater.rs`)에도 적용했습니다. HF 다운로드는 연결 30초/읽기 60초 타임아웃, HF API JSON 응답은 8MB, GitHub Releases API 응답은 512KB 스트리밍 상한(`read_json_limited`)을 둡니다.
+- AI 백엔드 응답에도 상한을 둡니다: 비스트리밍 JSON(Ollama/xLLM/Gemini/임베딩/모델 목록)은 `read_json_limited` 8MB, 오류 본문은 64KB(`read_error_body_limited`), SSE 스트림은 누적 16MB·줄 버퍼 64KB(`account_stream_bytes`)로 제한해 악성/오작동 서버의 무한 스트림·대용량 응답으로 인한 메모리 소진을 막습니다.
 
 ### 2.6 저장 무결성
 
@@ -226,7 +227,7 @@ npm run audit:rust
 주요 가드:
 - `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크/민감 파일 쓰기·삭제 차단
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단
-- `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 공용 HTTPS 리다이렉트 정책(HTTP/메타데이터 차단) + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + 다운로드 길이 불일치 검증
+- `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 공용 HTTPS 리다이렉트 정책(HTTP/메타데이터 차단) + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + AI 스트림 누적 상한(`account_stream_bytes`) + 다운로드 길이 불일치 검증
 - `models::tests` — HF 파일 경로 traversal 거부 + HF HTTP 코드 분류
 - `audio::tests` — 보이스 훅 안전 게이트/경로 경계 + Whisper 다운로드 리다이렉트/크기 상한 + 전사 파일 1MB 상한
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹

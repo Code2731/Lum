@@ -105,7 +105,12 @@ pub async fn embed(
         .send()
         .await
         .ok()?;
-    let parsed: EmbeddingResponse = res.json().await.ok()?;
+    let parsed: EmbeddingResponse = crate::http_client::read_json_limited(
+        res,
+        crate::http_client::AI_JSON_RESPONSE_LIMIT_BYTES,
+    )
+    .await
+    .ok()?;
     parsed.data.into_iter().next().map(|d| d.embedding)
 }
 
@@ -126,7 +131,7 @@ async fn embed_ollama(
         embedding: Vec<f32>,
     }
 
-    client
+    let res = client
         .post(format!("{base_url}/api/embeddings"))
         .timeout(Duration::from_secs(30))
         .json(&OllamaReq {
@@ -135,11 +140,14 @@ async fn embed_ollama(
         })
         .send()
         .await
-        .ok()?
-        .json::<OllamaRes>()
-        .await
-        .ok()
-        .map(|r| r.embedding)
+        .ok()?;
+    crate::http_client::read_json_limited::<OllamaRes>(
+        res,
+        crate::http_client::AI_JSON_RESPONSE_LIMIT_BYTES,
+    )
+    .await
+    .ok()
+    .map(|r| r.embedding)
 }
 
 /// 자동 임베딩 백엔드 선택 — Ollama 설정 시 Ollama, 아니면 xLLM /v1/embeddings

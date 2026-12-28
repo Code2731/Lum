@@ -59,7 +59,12 @@ async fn fetch_xllm_model_info_one(
         req = req.header("x-api-key", key);
     }
     if let Ok(resp) = req.send().await {
-        if let Ok(json) = resp.json::<serde_json::Value>().await {
+        if let Ok(json) = crate::http_client::read_json_limited::<serde_json::Value>(
+            resp,
+            crate::http_client::AI_JSON_RESPONSE_LIMIT_BYTES,
+        )
+        .await
+        {
             if let Some(id) = json["id"].as_str() {
                 return Ok(XllmModelInfo {
                     id: id.to_string(),
@@ -87,13 +92,16 @@ async fn fetch_xllm_model_info_one(
     if let Some(key) = xllm_api_key {
         req2 = req2.header("x-api-key", key);
     }
-    let res: serde_json::Value = req2
+    let response = req2
         .send()
         .await
-        .map_err(|e| LumError::Network(e.to_string()))?
-        .json()
-        .await
-        .map_err(|e| LumError::AiEngine(e.to_string()))?;
+        .map_err(|e| LumError::Network(e.to_string()))?;
+    let res: serde_json::Value = crate::http_client::read_json_limited(
+        response,
+        crate::http_client::AI_JSON_RESPONSE_LIMIT_BYTES,
+    )
+    .await
+    .map_err(LumError::AiEngine)?;
 
     let id = res["data"]
         .as_array()
@@ -237,22 +245,40 @@ pub async fn switch_xllm_model(
 
     if !resp.status().is_success() {
         let status = resp.status();
-        let body_text = resp.text().await.unwrap_or_default();
+        let body_text = crate::http_client::read_error_body_limited(
+            resp,
+            crate::http_client::AI_ERROR_BODY_LIMIT_BYTES,
+        )
+        .await;
+        let body_preview: String = body_text.chars().take(400).collect();
         return Err(LumError::AiEngine(format!(
             "모델 로드 실패 HTTP {}: {}",
-            status, body_text
+            status, body_preview
         )));
     }
 
     // SSE 스트림 파싱 — TabbyAPI는 진행률을 chunk로 보내고, 실패 시 {"error":...} 보냄
     let mut stream = resp.bytes_stream();
     let mut line_buf = String::new();
+    let mut received_stream_bytes = 0usize;
     let mut last_module = 0u64;
     let mut last_modules = 0u64;
 
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|e| LumError::Network(e.to_string()))?;
+        if let Err(e) = crate::http_client::account_stream_bytes(
+            &mut received_stream_bytes,
+            bytes.len(),
+            crate::http_client::AI_STREAM_MAX_BYTES,
+        ) {
+            return Err(LumError::AiEngine(e));
+        }
         line_buf.push_str(&String::from_utf8_lossy(&bytes));
+        if line_buf.len() > crate::http_client::AI_STREAM_MAX_LINE_BYTES {
+            return Err(LumError::AiEngine(
+                "SSE 응답 버퍼 초과 — 서버 응답이 비정상입니다".to_string(),
+            ));
+        }
 
         while let Some(nl) = line_buf.find('\n') {
             let line = line_buf[..nl].trim().to_string();

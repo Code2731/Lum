@@ -36,14 +36,17 @@ pub async fn list_ollama_models() -> Result<Vec<String>> {
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
-    let json: serde_json::Value = client
+    let response = client
         .get(&url)
         .send()
         .await
-        .map_err(|e| LumError::Network(e.to_string()))?
-        .json()
-        .await
-        .map_err(|e| LumError::AiEngine(e.to_string()))?;
+        .map_err(|e| LumError::Network(e.to_string()))?;
+    let json: serde_json::Value = crate::http_client::read_json_limited(
+        response,
+        crate::http_client::AI_JSON_RESPONSE_LIMIT_BYTES,
+    )
+    .await
+    .map_err(LumError::AiEngine)?;
 
     let models = json["models"]
         .as_array()
@@ -99,7 +102,11 @@ pub async fn ollama_stream(
 
     if !response.status().is_success() {
         let status = response.status();
-        let text = response.text().await.unwrap_or_default();
+        let text = crate::http_client::read_error_body_limited(
+            response,
+            crate::http_client::AI_ERROR_BODY_LIMIT_BYTES,
+        )
+        .await;
         return Err(LumError::AiEngine(format!(
             "Ollama HTTP {}: {}",
             status,
@@ -110,6 +117,7 @@ pub async fn ollama_stream(
     let mut byte_stream = response.bytes_stream();
     let mut full_text = String::new();
     let mut line_buf = String::new();
+    let mut received_stream_bytes = 0usize;
 
     while !cancel.load(Ordering::Relaxed) {
         let chunk = tokio::time::timeout(
@@ -127,7 +135,19 @@ pub async fn ollama_stream(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
+        if let Err(e) = crate::http_client::account_stream_bytes(
+            &mut received_stream_bytes,
+            bytes.len(),
+            crate::http_client::AI_STREAM_MAX_BYTES,
+        ) {
+            return Err(LumError::AiEngine(e));
+        }
         line_buf.push_str(&String::from_utf8_lossy(&bytes));
+        if line_buf.len() > crate::http_client::AI_STREAM_MAX_LINE_BYTES {
+            return Err(LumError::AiEngine(
+                "SSE 응답 버퍼 초과 — 서버 응답이 비정상입니다".to_string(),
+            ));
+        }
 
         while let Some(nl) = line_buf.find('\n') {
             let line = line_buf[..nl].trim().to_string();
@@ -172,15 +192,18 @@ pub async fn ollama_once(prompt: &str, model: &str, base_url: &str) -> Result<St
         .build()
         .map_err(|e| LumError::Network(e.to_string()))?;
 
-    let json: serde_json::Value = client
+    let response = client
         .post(&url)
         .json(&body)
         .send()
         .await
-        .map_err(|e| LumError::Network(format!("Ollama 연결 실패: {}", e)))?
-        .json()
-        .await
-        .map_err(|e| LumError::AiEngine(e.to_string()))?;
+        .map_err(|e| LumError::Network(format!("Ollama 연결 실패: {}", e)))?;
+    let json: serde_json::Value = crate::http_client::read_json_limited(
+        response,
+        crate::http_client::AI_JSON_RESPONSE_LIMIT_BYTES,
+    )
+    .await
+    .map_err(LumError::AiEngine)?;
 
     json["message"]["content"]
         .as_str()

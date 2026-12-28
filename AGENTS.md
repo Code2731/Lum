@@ -239,7 +239,12 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - 적용: `rag.rs` 인덱싱·`rag_context_for_file`(2MB), `call_graph.rs`/`repo_map.rs`(500KB), `context.rs`(2MB/1.2MB, package.json/Cargo.toml 1MB), ReAct `read_file`(8MB)과 모듈 import 파서(240KB), `mcp_server.rs` `read_file`/`read_file_lines`(8MB), 음성 전사/Whisper 출력 파일(1MB).
   - `squad.rs` `~/.lum_squads.json` 저장을 `atomic_write_str`로 전환.
   - 회귀 가드 2건 추가(`fs_atomic` 상한 읽기, `audio` 전사 상한).
-- **검증 기준**: `cargo test --no-default-features` 510 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 201 — AI 백엔드 HTTP 응답·스트림 상한**:
+  - `http_client`: `AI_JSON_RESPONSE_LIMIT_BYTES`(8MB), `AI_ERROR_BODY_LIMIT_BYTES`(64KB), `AI_STREAM_MAX_BYTES`(16MB), `AI_STREAM_MAX_LINE_BYTES`(64KB), `account_stream_bytes`, `read_error_body_limited` 추가.
+  - Ollama/xLLM/Gemini/임베딩/모델 목록의 `.json()`을 `read_json_limited`로 전환, 오류 응답 `.text()`를 `read_error_body_limited`로 전환.
+  - SSE 스트리밍(xLLM chat/model load, Ollama chat)에 누적 바이트·줄 버퍼 상한 적용.
+  - `http_client::tests` 1건 추가(스트림 예산/오버플로).
+- **검증 기준**: `cargo test --no-default-features` 511 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

@@ -14,6 +14,36 @@ pub fn verify_download_complete(downloaded: u64, expected: Option<u64>) -> Resul
     }
 }
 
+/// AI 백엔드 JSON 응답 상한 — 비정상 서버의 대용량 응답으로 인한 메모리 소진 방지.
+pub const AI_JSON_RESPONSE_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+/// AI 백엔드 오류 응답 본문 상한(메시지에는 일부만 표시).
+pub const AI_ERROR_BODY_LIMIT_BYTES: usize = 64 * 1024;
+/// AI 스트리밍 응답 누적 상한 — 무한 스트림/토큰 폭주 방지.
+pub const AI_STREAM_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// SSE 한 줄 버퍼 상한 — 개행 없는 비정상 스트림 방지.
+pub const AI_STREAM_MAX_LINE_BYTES: usize = 64 * 1024;
+
+/// 스트리밍 청크 누적 바이트를 상한 내로 제한한다.
+pub fn account_stream_bytes(
+    received: &mut usize,
+    incoming: usize,
+    limit: usize,
+) -> Result<(), String> {
+    *received = received.saturating_add(incoming);
+    if *received > limit {
+        return Err(format!("AI 응답 스트림이 너무 큽니다 (상한 {limit} bytes)"));
+    }
+    Ok(())
+}
+
+/// 오류 응답 본문을 상한 내에서만 읽는다. 상한 초과 시 본문 대신 사유를 반환.
+pub async fn read_error_body_limited(response: reqwest::Response, limit: usize) -> String {
+    match read_limited_bytes(response, limit).await {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).trim().to_string(),
+        Err(e) => format!("({e})"),
+    }
+}
+
 /// 응답 본문을 상한 내에서만 스트림으로 읽는다.
 /// Content-Length가 없거나 거짓이어도 메모리 소진을 막는다.
 pub async fn read_limited_bytes(
@@ -170,6 +200,19 @@ mod tests {
         assert_eq!(body.len(), 64);
 
         server.await.ok();
+    }
+
+    #[test]
+    fn account_stream_bytes_는_상한과_오버플로를_차단한다() {
+        let mut received = 0usize;
+        assert!(account_stream_bytes(&mut received, 10, 16).is_ok());
+        assert!(account_stream_bytes(&mut received, 6, 16).is_ok());
+        assert_eq!(received, 16);
+        let err = account_stream_bytes(&mut received, 1, 16).unwrap_err();
+        assert!(err.contains("너무 큽니다"), "{err}");
+
+        let mut near_max = usize::MAX - 1;
+        assert!(account_stream_bytes(&mut near_max, 100, 1024).is_err());
     }
 
     #[test]

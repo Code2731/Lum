@@ -12,7 +12,7 @@ use std::sync::{
 use tauri::{command, Emitter};
 
 const XLLM_TOKEN_EVENT: &str = "xllm_token";
-const SSE_MAX_LINE_BUF: usize = 64 * 1024;
+const SSE_MAX_LINE_BUF: usize = crate::http_client::AI_STREAM_MAX_LINE_BYTES;
 const STREAM_POLL_TIMEOUT_MS: u64 = 250;
 const CONNECT_CANCEL_POLL_MS: u64 = 60;
 #[cfg(feature = "embedded-ai")]
@@ -288,7 +288,12 @@ async fn get_server_model_id(
     else {
         return "default".to_string();
     };
-    let Ok(json) = resp.json::<serde_json::Value>().await else {
+    let Ok(json) = crate::http_client::read_json_limited::<serde_json::Value>(
+        resp,
+        crate::http_client::AI_JSON_RESPONSE_LIMIT_BYTES,
+    )
+    .await
+    else {
         return "default".to_string();
     };
     select_server_model_id(&json, preferred)
@@ -713,13 +718,16 @@ async fn call_xllm_http_once(
         req = req.header("x-api-key", key);
     }
 
-    let res_json: serde_json::Value = req
+    let response = req
         .send()
         .await
-        .map_err(|e| LumError::Network(summarize_xllm_request_error(base_url, "단건", &e)))?
-        .json()
-        .await
-        .map_err(|e| LumError::AiEngine(e.to_string()))?;
+        .map_err(|e| LumError::Network(summarize_xllm_request_error(base_url, "단건", &e)))?;
+    let res_json: serde_json::Value = crate::http_client::read_json_limited(
+        response,
+        crate::http_client::AI_JSON_RESPONSE_LIMIT_BYTES,
+    )
+    .await
+    .map_err(LumError::AiEngine)?;
 
     let msg = &res_json["choices"][0]["message"];
     // content 우선, 없으면 reasoning/reasoning_content (추론 모델 지원)
@@ -886,7 +894,11 @@ async fn call_compat_stream_one(
 
     if !response.status().is_success() {
         let status = response.status();
-        let body = response.text().await.unwrap_or_default();
+        let body = crate::http_client::read_error_body_limited(
+            response,
+            crate::http_client::AI_ERROR_BODY_LIMIT_BYTES,
+        )
+        .await;
         return Err(LumError::AiEngine(format!(
             "xLLM 서버 오류 HTTP {} ({}): {}",
             status,
@@ -902,6 +914,7 @@ async fn call_compat_stream_one(
     let mut byte_stream = response.bytes_stream();
     let mut full_text = String::new();
     let mut line_buf = String::new();
+    let mut received_stream_bytes = 0usize;
 
     while !cancel.load(Ordering::Relaxed) {
         let chunk = tokio::time::timeout(
@@ -917,6 +930,13 @@ async fn call_compat_stream_one(
         };
         if cancel.load(Ordering::Relaxed) {
             break;
+        }
+        if let Err(e) = crate::http_client::account_stream_bytes(
+            &mut received_stream_bytes,
+            bytes.len(),
+            crate::http_client::AI_STREAM_MAX_BYTES,
+        ) {
+            return Err(LumError::AiEngine(e));
         }
         line_buf.push_str(&String::from_utf8_lossy(&bytes));
 
@@ -1358,10 +1378,12 @@ async fn list_xllm_models_from_candidates(
             Err(e) => return Err(LumError::Network(e.to_string())),
         };
 
-        let res_json: Result<serde_json::Value> = response
-            .json()
-            .await
-            .map_err(|e| LumError::AiEngine(e.to_string()));
+        let res_json: Result<serde_json::Value> = crate::http_client::read_json_limited(
+            response,
+            crate::http_client::AI_JSON_RESPONSE_LIMIT_BYTES,
+        )
+        .await
+        .map_err(LumError::AiEngine);
 
         if let Ok(res_json) = res_json {
             return Ok(parse_xllm_models_json(&res_json));
@@ -1592,16 +1614,19 @@ async fn call_gemini_observed(
     let body = build_gemini_body(&scrubbed, image_base64);
     let _route = observe_nonstream(app, "gemini", true, Some(model.to_string()), &scrubbed);
 
-    let res_json: serde_json::Value = client
+    let response = client
         .post(&url)
         .header("x-goog-api-key", &api_key)
         .json(&body)
         .send()
         .await
-        .map_err(|e| LumError::Network(e.to_string()))?
-        .json()
-        .await
-        .map_err(|e| LumError::AiEngine(e.to_string()))?;
+        .map_err(|e| LumError::Network(e.to_string()))?;
+    let res_json: serde_json::Value = crate::http_client::read_json_limited(
+        response,
+        crate::http_client::AI_JSON_RESPONSE_LIMIT_BYTES,
+    )
+    .await
+    .map_err(LumError::AiEngine)?;
 
     extract_gemini_text(&res_json)
 }
