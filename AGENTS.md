@@ -217,6 +217,9 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `audio::tests` 1건 추가(차단 명령 거부 + 안전한 `echo` 실행).
 - **Phase 195 — 정기 보안 감사 워크플로**:
   - `.github/workflows/security-audit.yml` 추가 — 매주 월요일 03:00 UTC + 수동 실행으로 `npm audit --omit=dev --audit-level=high`와 `npm run audit:rust` 실행.
+- **Phase 196 — GitHub Actions SHA 고정**:
+  - `ci.yml`, `release.yml`, `security-audit.yml`의 모든 `uses:`를 커밋 SHA로 고정(버전 주석 유지) — 태그 이동/탈취 공급망 공격 방지.
+  - YAML 파싱 검증 완료. `dtolnay/rust-toolchain@stable`도 현재 stable SHA로 고정되어 Rust 업데이트 시 수동 SHA 갱신 필요.
 - **검증 기준**: `cargo test --no-default-features` 503 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
