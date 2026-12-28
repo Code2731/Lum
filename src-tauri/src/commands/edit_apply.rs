@@ -349,7 +349,8 @@ pub async fn apply_edit_block(
             fuzzy: false,
         });
     }
-    let existing = std::fs::read_to_string(&target).map_err(|e| LumError::Io(e.to_string()))?;
+    let existing = crate::fs_atomic::read_text_limited(&target, 8 * 1024 * 1024)
+        .map_err(|e| LumError::Io(e.to_string()))?;
     let (new_content, fuzzy) = apply_to_content(&existing, &search, &replace)?;
 
     // 부모 디렉토리 자동 생성

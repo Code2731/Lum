@@ -25,6 +25,8 @@ const INSTALL_VERIFY_TIMEOUT_MS: u64 = 45000;
 const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
 /// stderr에서 보관할 최근 줄 수 (오류 메시지에 첨부).
 const STDERR_TAIL_LINES: usize = 20;
+/// stderr 한 줄 상한 — 악성 서버가 개행 없이 대용량 출력을 보내는 것 방지.
+const MAX_STDERR_LINE_BYTES: usize = 16 * 1024;
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -80,7 +82,7 @@ fn config_path() -> PathBuf {
 }
 
 fn load_config() -> McpConfig {
-    match std::fs::read_to_string(config_path()) {
+    match crate::fs_atomic::read_text_limited(&config_path(), 4 * 1024 * 1024) {
         Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
         Err(_) => McpConfig::default(),
     }
@@ -439,13 +441,20 @@ fn spawn_server(spec: &McpServerSpec) -> Result<McpProcess, String> {
     if let Some(stderr) = stderr {
         let tail = Arc::clone(&stderr_tail);
         std::thread::spawn(move || {
-            let reader = BufReader::new(stderr);
-            for line in reader.lines().map_while(Result::ok) {
-                if let Ok(mut buf) = tail.lock() {
-                    buf.push(line);
-                    if buf.len() > STDERR_TAIL_LINES {
-                        let keep = buf.len() - STDERR_TAIL_LINES;
-                        buf.drain(0..keep);
+            let mut reader = BufReader::new(stderr);
+            loop {
+                let mut line = String::new();
+                match read_line_capped(&mut reader, &mut line, MAX_STDERR_LINE_BYTES) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let line = line.trim_end_matches(['\r', '\n']).to_string();
+                        if let Ok(mut buf) = tail.lock() {
+                            buf.push(line);
+                            if buf.len() > STDERR_TAIL_LINES {
+                                let keep = buf.len() - STDERR_TAIL_LINES;
+                                buf.drain(0..keep);
+                            }
+                        }
                     }
                 }
             }
@@ -804,6 +813,23 @@ mod tests {
     #[test]
     fn server_spec_name_required() {
         assert!(save_mcp_server(McpServerSpec::default()).is_err());
+    }
+
+    #[test]
+    fn read_line_capped_는_상한_내_줄을_읽고_초과를_거부한다() {
+        let input: &[u8] = b"abc\ndef\n";
+        let mut reader = BufReader::new(input);
+        let mut line = String::new();
+        assert_eq!(read_line_capped(&mut reader, &mut line, 4).unwrap(), 4);
+        assert_eq!(line, "abc\n");
+        assert_eq!(read_line_capped(&mut reader, &mut line, 4).unwrap(), 4);
+        assert_eq!(line, "def\n");
+        assert_eq!(read_line_capped(&mut reader, &mut line, 4).unwrap(), 0);
+
+        let long: &[u8] = b"12345\n";
+        let mut reader = BufReader::new(long);
+        let err = read_line_capped(&mut reader, &mut line, 4).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     }
 
     #[test]

@@ -137,10 +137,9 @@ fn append_dir(dir: &Path, buf: &mut String, total: &mut usize) {
 // ── Git 컨텍스트 ─────────────────────────────────────────────────
 
 fn run_git(cwd: &str, args: &[&str]) -> String {
-    std::process::Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(args).current_dir(cwd);
+    crate::process_io::output_capped(&mut cmd, 1024 * 1024, 64 * 1024)
         .map(|o| {
             if o.status.success() {
                 String::from_utf8_lossy(&o.stdout).trim().to_string()

@@ -3687,8 +3687,11 @@ fn apply_patch_tool(args: &serde_json::Value, cwd: &str) -> String {
         Err(e) => return format!("오류: {e}"),
     };
 
-    let content = match std::fs::read_to_string(&abs) {
+    let content = match crate::fs_atomic::read_text_limited(&abs, MAX_TOOL_READ_BYTES) {
         Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            return format!("파일 읽기 거부: {e}");
+        }
         Err(e) => return format!("파일 읽기 실패: {e}"),
     };
 

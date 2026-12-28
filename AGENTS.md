@@ -244,7 +244,13 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - Ollama/xLLM/Gemini/임베딩/모델 목록의 `.json()`을 `read_json_limited`로 전환, 오류 응답 `.text()`를 `read_error_body_limited`로 전환.
   - SSE 스트리밍(xLLM chat/model load, Ollama chat)에 누적 바이트·줄 버퍼 상한 적용.
   - `http_client::tests` 1건 추가(스트림 예산/오버플로).
-- **검증 기준**: `cargo test --no-default-features` 511 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 202 — 로컬 명령 출력·MCP stderr·편집 읽기 상한**:
+  - `process_io::output_capped` 신규 — stdout/stderr를 별도 스레드로 동시에 drain하며 각각 상한까지 보관, 초과분 폐기(파이프 교착 방지).
+  - 적용: `git.rs`(4MB), `context.rs`/`squad.rs`(1MB), `mcp_server.rs` `tool_git_diff`(4MB, 절단 표시), stderr 64KB.
+  - `mcp.rs` — stderr 리더를 `read_line_capped`(16KB)로 전환, `~/.lum_mcp.json` 로드 4MB 상한.
+  - `edit_apply.rs`/ReAct `apply_patch` 대상 파일 읽기 8MB 상한.
+  - 회귀 가드 3건 추가(`process_io` 2건, `mcp` `read_line_capped` 1건).
+- **검증 기준**: `cargo test --no-default-features` 514 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

@@ -413,15 +413,17 @@ fn tool_git_diff(args: &Value) -> Result<Vec<Value>, String> {
     if staged {
         cmd.arg("--cached");
     }
-    let output = cmd
-        .current_dir(&cwd)
-        .output()
+    cmd.current_dir(&cwd);
+    let output = tauri_app_lib::process_io::output_capped(&mut cmd, 4 * 1024 * 1024, 64 * 1024)
         .map_err(|e| format!("git_diff spawn failed: {e}"))?;
     if !output.status.success() && output.stdout.is_empty() {
         let err = String::from_utf8_lossy(&output.stderr);
         return Err(format!("git_diff failed: {err}"));
     }
-    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+    if output.stdout_truncated {
+        text.push_str("\n... (출력 상한 초과로 잘림)");
+    }
     Ok(vec![
         json!({ "type": "text", "text": if text.is_empty() { "(no diff)".to_string() } else { text } }),
     ])

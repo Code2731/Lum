@@ -88,10 +88,9 @@ fn slugify(s: &str) -> String {
 }
 
 fn run_git(args: &[&str], cwd: &std::path::Path) -> Result<String, String> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
+    let mut cmd = Command::new("git");
+    cmd.args(args).current_dir(cwd);
+    let out = crate::process_io::output_capped(&mut cmd, 1024 * 1024, 64 * 1024)
         .map_err(|e| format!("git 실행 실패: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();

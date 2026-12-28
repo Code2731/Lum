@@ -3,6 +3,19 @@ use crate::error::{LumError, Result};
 use serde::Serialize;
 use std::process::Command;
 
+/// git 명령 출력 상한 — 대용량 diff로 인한 메모리 소진 방지.
+const MAX_GIT_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_GIT_STDERR_BYTES: usize = 64 * 1024;
+
+fn output_git(
+    args: &[&str],
+    dir: &std::path::Path,
+) -> std::io::Result<crate::process_io::CappedOutput> {
+    let mut cmd = Command::new("git");
+    cmd.args(args).current_dir(dir);
+    crate::process_io::output_capped(&mut cmd, MAX_GIT_OUTPUT_BYTES, MAX_GIT_STDERR_BYTES)
+}
+
 /// git diff --cached 를 가져와 xLLM으로 커밋 메시지 생성
 #[tauri::command]
 pub async fn generate_commit_message(
@@ -17,19 +30,13 @@ pub async fn generate_commit_message(
     };
 
     // 스테이징된 변경 요약
-    let stat = Command::new("git")
-        .args(["diff", "--cached", "--stat"])
-        .current_dir(&dir)
-        .output()
+    let stat = output_git(&["diff", "--cached", "--stat"], &dir)
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
 
-    // 스테이징된 전체 diff
-    let diff_out = Command::new("git")
-        .args(["diff", "--cached"])
-        .current_dir(&dir)
-        .output()
-        .map_err(|e| LumError::Io(e.to_string()))?;
+    // 스테이징된 전체 diff (상한 내에서만 보관)
+    let diff_out =
+        output_git(&["diff", "--cached"], &dir).map_err(|e| LumError::Io(e.to_string()))?;
 
     let diff = String::from_utf8_lossy(&diff_out.stdout).to_string();
 
@@ -86,11 +93,7 @@ pub async fn analyze_diff(
         diff_args.push("--cached");
     }
 
-    let diff_out = Command::new("git")
-        .args(&diff_args)
-        .current_dir(&dir)
-        .output()
-        .map_err(|e| LumError::Io(e.to_string()))?;
+    let diff_out = output_git(&diff_args, &dir).map_err(|e| LumError::Io(e.to_string()))?;
 
     let diff = String::from_utf8_lossy(&diff_out.stdout).to_string();
     if diff.trim().is_empty() {
@@ -98,16 +101,11 @@ pub async fn analyze_diff(
     }
 
     // 파일 목록 수집
-    let stat_out = Command::new("git")
-        .args({
-            let mut a = vec!["diff", "--name-only"];
-            if staged {
-                a.push("--cached");
-            }
-            a
-        })
-        .current_dir(&dir)
-        .output()
+    let mut name_args = vec!["diff", "--name-only"];
+    if staged {
+        name_args.push("--cached");
+    }
+    let stat_out = output_git(&name_args, &dir)
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
 

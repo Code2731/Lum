@@ -11,6 +11,7 @@ pub mod memory;
 pub mod navigation_guard;
 pub mod path_guard;
 pub mod platform;
+pub mod process_io;
 pub mod sandbox;
 pub mod swarm;
 
