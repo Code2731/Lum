@@ -1,0 +1,32 @@
+name: LUM Security Audit
+
+on:
+  schedule:
+    # 매주 월요일 03:00 UTC — 새 advisory 공개 후 다음 커밋까지 방치되지 않도록 정기 점검.
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: npm audit (production dependencies)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Rust Dependency Audit (default build graph)
+        run: npm run audit:rust

@@ -215,6 +215,8 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 194 — Whisper 전사 명령 안전 게이트**:
   - `audio::run_shell_capture`에 `sandbox::verify_command_safety` 적용 — `LUM_WHISPER_CPP_CMD` 포함 모든 셸 캡처 명령의 `Blocked`/`Dangerous` 실행 차단(`COMMAND_BLOCKED`).
   - `audio::tests` 1건 추가(차단 명령 거부 + 안전한 `echo` 실행).
+- **Phase 195 — 정기 보안 감사 워크플로**:
+  - `.github/workflows/security-audit.yml` 추가 — 매주 월요일 03:00 UTC + 수동 실행으로 `npm audit --omit=dev --audit-level=high`와 `npm run audit:rust` 실행.
 - **검증 기준**: `cargo test --no-default-features` 503 + 18, `npx vitest run` 2,190, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0.
 
 ## Build & Dev Commands
