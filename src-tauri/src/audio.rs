@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tauri::Emitter;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command as TokioCommand;
-use tokio::time::{timeout, Duration};
+use tokio::time::Duration;
 
 #[derive(Debug, Default, Clone)]
 struct VoiceState {
@@ -224,6 +224,8 @@ const WHISPER_DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const WHISPER_DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// 음성 전사/미리보기 파일 읽기 상한 — 무한 폴링 읽기 중 대용량 파일 OOM 방지.
 const MAX_VOICE_TRANSCRIPT_BYTES: u64 = 1024 * 1024;
+/// 보이스 훅/Whisper 서브프로세스 stdout·stderr 각각의 상한.
+const MAX_VOICE_COMMAND_OUTPUT_BYTES: usize = 1024 * 1024;
 
 fn read_voice_transcript_text(path: &Path) -> Option<String> {
     crate::fs_atomic::read_text_limited(path, MAX_VOICE_TRANSCRIPT_BYTES).ok()
@@ -942,30 +944,36 @@ async fn transcribe_native_wav_inner(wav: &Path) -> Result<String, String> {
         let audio_arg = wav.to_string_lossy().into_owned();
         let output_arg = output_base.to_string_lossy().into_owned();
         let language = whisper_language();
-        let out = timeout(
-            Duration::from_millis(parse_voice_timeout_ms("LUM_WHISPER_CPP_TIMEOUT_MS", 90_000)),
-            TokioCommand::new(&cli)
-                .args([
-                    "-m",
-                    model_arg.as_str(),
-                    "-f",
-                    audio_arg.as_str(),
-                    "-l",
-                    language.as_str(),
-                    "-otxt",
-                    "-of",
-                    output_arg.as_str(),
-                ])
-                .output(),
+        let whisper_timeout_ms = parse_voice_timeout_ms("LUM_WHISPER_CPP_TIMEOUT_MS", 90_000);
+        let mut command = TokioCommand::new(&cli);
+        command.args([
+            "-m",
+            model_arg.as_str(),
+            "-f",
+            audio_arg.as_str(),
+            "-l",
+            language.as_str(),
+            "-otxt",
+            "-of",
+            output_arg.as_str(),
+        ]);
+        let out = crate::process_io::output_capped_tokio(
+            &mut command,
+            MAX_VOICE_COMMAND_OUTPUT_BYTES,
+            MAX_VOICE_COMMAND_OUTPUT_BYTES,
+            (whisper_timeout_ms > 0).then(|| Duration::from_millis(whisper_timeout_ms)),
         )
         .await
-        .map_err(|_| {
-            voice_error(
-                "WHISPER_TIMEOUT",
-                "Whisper 전사가 시간 제한을 초과했습니다.",
-            )
-        })?
-        .map_err(|e| voice_error("WHISPER_EXEC_FAILED", format!("whisper-cli 실행 실패: {e}")))?;
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::TimedOut {
+                voice_error(
+                    "WHISPER_TIMEOUT",
+                    "Whisper 전사가 시간 제한을 초과했습니다.",
+                )
+            } else {
+                voice_error("WHISPER_EXEC_FAILED", format!("whisper-cli 실행 실패: {e}"))
+            }
+        })?;
         if !out.status.success() {
             return Err(voice_error(
                 "WHISPER_FAILED",
@@ -1282,27 +1290,33 @@ async fn run_shell_capture(cmd: &str, timeout_ms: u64) -> Result<String, String>
             ),
         ));
     }
-    let command = if cfg!(windows) {
-        TokioCommand::new("cmd").args(["/C", cmd]).output()
+    let mut command = if cfg!(windows) {
+        let mut c = TokioCommand::new("cmd");
+        c.args(["/C", cmd]);
+        c
     } else {
-        TokioCommand::new("sh").args(["-c", cmd]).output()
+        let mut c = TokioCommand::new("sh");
+        c.args(["-c", cmd]);
+        c
     };
 
-    let out = if timeout_ms == 0 {
-        command
-            .await
-            .map_err(|e| voice_error("COMMAND_EXEC_FAILED", format!("명령 실행 실패: {e}")))?
-    } else {
-        timeout(Duration::from_millis(timeout_ms), command)
-            .await
-            .map_err(|_| {
-                voice_error(
-                    "COMMAND_TIMEOUT",
-                    format!("명령 실행이 시간 제한을 초과했습니다 ({timeout_ms}ms): {cmd}"),
-                )
-            })?
-            .map_err(|e| voice_error("COMMAND_EXEC_FAILED", format!("명령 실행 실패: {e}")))?
-    };
+    let out = crate::process_io::output_capped_tokio(
+        &mut command,
+        MAX_VOICE_COMMAND_OUTPUT_BYTES,
+        MAX_VOICE_COMMAND_OUTPUT_BYTES,
+        (timeout_ms > 0).then(|| Duration::from_millis(timeout_ms)),
+    )
+    .await
+    .map_err(|e| {
+        if e.kind() == std::io::ErrorKind::TimedOut {
+            voice_error(
+                "COMMAND_TIMEOUT",
+                format!("명령 실행이 시간 제한을 초과했습니다 ({timeout_ms}ms): {cmd}"),
+            )
+        } else {
+            voice_error("COMMAND_EXEC_FAILED", format!("명령 실행 실패: {e}"))
+        }
+    })?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
@@ -1320,30 +1334,36 @@ async fn run_shell_capture(cmd: &str, timeout_ms: u64) -> Result<String, String>
 async fn run_script_capture(path: &Path, timeout_ms: u64) -> Result<String, String> {
     validate_voice_hook_script_path_within(&voice_hook_base_dir(), path)
         .map_err(|e| voice_error("HOOK_SCRIPT_BLOCKED", e))?;
-    let command = if cfg!(windows) {
-        TokioCommand::new("cmd").arg("/C").arg(path).output()
+    let mut command = if cfg!(windows) {
+        let mut c = TokioCommand::new("cmd");
+        c.arg("/C").arg(path);
+        c
     } else {
-        TokioCommand::new("sh").arg(path).output()
+        let mut c = TokioCommand::new("sh");
+        c.arg(path);
+        c
     };
 
-    let out = if timeout_ms == 0 {
-        command
-            .await
-            .map_err(|e| voice_error("COMMAND_EXEC_FAILED", format!("스크립트 실행 실패: {e}")))?
-    } else {
-        timeout(Duration::from_millis(timeout_ms), command)
-            .await
-            .map_err(|_| {
-                voice_error(
-                    "COMMAND_TIMEOUT",
-                    format!(
-                        "스크립트 실행이 시간 제한을 초과했습니다 ({timeout_ms}ms): {}",
-                        path.display()
-                    ),
-                )
-            })?
-            .map_err(|e| voice_error("COMMAND_EXEC_FAILED", format!("스크립트 실행 실패: {e}")))?
-    };
+    let out = crate::process_io::output_capped_tokio(
+        &mut command,
+        MAX_VOICE_COMMAND_OUTPUT_BYTES,
+        MAX_VOICE_COMMAND_OUTPUT_BYTES,
+        (timeout_ms > 0).then(|| Duration::from_millis(timeout_ms)),
+    )
+    .await
+    .map_err(|e| {
+        if e.kind() == std::io::ErrorKind::TimedOut {
+            voice_error(
+                "COMMAND_TIMEOUT",
+                format!(
+                    "스크립트 실행이 시간 제한을 초과했습니다 ({timeout_ms}ms): {}",
+                    path.display()
+                ),
+            )
+        } else {
+            voice_error("COMMAND_EXEC_FAILED", format!("스크립트 실행 실패: {e}"))
+        }
+    })?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if stderr.is_empty() {

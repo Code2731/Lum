@@ -250,7 +250,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `mcp.rs` — stderr 리더를 `read_line_capped`(16KB)로 전환, `~/.lum_mcp.json` 로드 4MB 상한.
   - `edit_apply.rs`/ReAct `apply_patch` 대상 파일 읽기 8MB 상한.
   - 회귀 가드 3건 추가(`process_io` 2건, `mcp` `read_line_capped` 1건).
-- **검증 기준**: `cargo test --no-default-features` 514 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 203 — 음성 서브프로세스 출력 상한·타임아웃 정리**:
+  - `process_io::output_capped_tokio` 신규 — 비동기 자식 프로세스 stdout/stderr 각 상한 수집, 양쪽 파이프 동시 drain, 타임아웃 시 `start_kill` + `kill_on_drop`.
+  - `audio.rs` — 보이스 훅 셸(`run_shell_capture`)·스크립트(`run_script_capture`)·`whisper-cli` 실행을 `.output()`에서 공용 상한 캡처(각 1MB)로 전환.
+  - 회귀 가드 2건 추가(`process_io` 비동기 상한/타임아웃 kill).
+- **검증 기준**: `cargo test --no-default-features` 516 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

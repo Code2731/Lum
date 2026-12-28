@@ -59,6 +59,7 @@ HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF 
 - **보이스 훅 안전 게이트**: `LUM_VOICE_START_CMD`/`LUM_VOICE_STOP_CMD` 환경변수 명령도 `sandbox::verify_command_safety`를 통과해야 실행됩니다(`Blocked`/`Dangerous` 차단, `LUM_VOICE_ERROR::HOOK_COMMAND_BLOCKED::`).
   - 스크립트 훅은 `~/.lum_whisper` **바로 아래의 실제 파일**만 허용합니다. 심볼릭 링크로 디렉터리 밖을 가리키거나 하위 디렉터리 파일을 실행하려 하면 거부합니다.
   - `LUM_WHISPER_CPP_CMD` 전사 명령도 같은 `run_shell_capture` 안전 게이트를 거칩니다(`Blocked`/`Dangerous`는 `COMMAND_BLOCKED`).
+  - 보이스 훅 명령·스크립트·`whisper-cli` 실행은 stdout/stderr를 각각 1MB 상한으로 스트리밍 수집(`process_io::output_capped_tokio`)하고, 타임아웃 시 `start_kill` + `kill_on_drop`으로 자식 프로세스를 정리합니다.
 - **테스트 명령 안전 게이트**: `test_runner`의 자동 감지(`package.json` `scripts.test`)와 사용자 지정 `run_tests` 명령도 같은 `sandbox::verify_command_safety`를 통과해야 합니다. 악성 `"test"` 스크립트(`rm -rf /`, `curl ... | bash` 등)는 자동 감지에서 제외되고, 지정 명령이 차단 등급이면 `Security` 오류로 실행을 거부합니다.
   - 테스트 출력은 stdout/stderr 각각 1MB 스트리밍 상한으로 버퍼링한 뒤 tail 8KB만 반환해 대용량 출력으로 인한 메모리 소진을 방지합니다.
 - 모든 도구 실행은 사용자 승인 흐름을 전제로 하며, 실행 전 취소 플래그를 확인합니다.
@@ -232,7 +233,7 @@ npm run audit:rust
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단
 - `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 공용 HTTPS 리다이렉트 정책(HTTP/메타데이터 차단) + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + AI 스트림 누적 상한(`account_stream_bytes`) + 다운로드 길이 불일치 검증
 - `models::tests` — HF 파일 경로 traversal 거부 + HF HTTP 코드 분류
-- `process_io::tests` — 상한 출력 수집(양쪽 파이프 동시 drain, 초과분 폐기) 및 `mcp::tests` `read_line_capped` 경계/초과 거부
+- `process_io::tests` — 상한 출력 수집(동기·비동기 양쪽 파이프 동시 drain, 초과분 폐기, 비동기 타임아웃 kill) 및 `mcp::tests` `read_line_capped` 경계/초과 거부
 - `audio::tests` — 보이스 훅 안전 게이트/경로 경계 + Whisper 다운로드 리다이렉트/크기 상한 + 전사 파일 1MB 상한
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
