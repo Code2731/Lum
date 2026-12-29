@@ -52,7 +52,7 @@ pub struct SemanticMemory {
 impl SemanticMemory {
     pub fn load() -> Self {
         let path = platform::home_dir().join(".lum_memory.json");
-        let Ok(data) = fs::read_to_string(&path) else {
+        let Ok(data) = fs_atomic::read_text_limited(&path, 64 * 1024 * 1024) else {
             return Self::default();
         };
         match serde_json::from_str(&data) {

@@ -92,7 +92,7 @@ pub fn save_session(data: SessionData) -> Result<(), String> {
 #[tauri::command]
 pub fn load_session() -> Result<SessionData, String> {
     let path = session_path();
-    match fs::read_to_string(&path) {
+    match fs_atomic::read_text_limited(&path, 8 * 1024 * 1024) {
         Ok(json) => match serde_json::from_str(&json) {
             Ok(session) => Ok(session),
             Err(err) => {

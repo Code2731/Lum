@@ -263,7 +263,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `mcp::read_line_capped` 공개화, `lum-mcp-server` stdin 요청 한 줄 16MB 상한(초과 시 JSON-RPC 파싱 오류 후 종료).
   - `list_directory` 응답을 최대 2000개 항목·512KB로 제한(`format_directory_entries`, 초과 시 생략 표시).
   - 회귀 가드 1건 추가(항목 수/바이트 상한).
-- **검증 기준**: `cargo test --no-default-features` 517 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 206 — 로컬 JSON 저장소 로드 상한**:
+  - `read_text_limited` 적용: config/MCP/SSH/scripts 4MB, session/workspace/skills/LoRA runs 8MB, history 32MB, memory/healing dataset 64MB, squad/ReAct manifest/`package.json` 1MB.
+  - 회귀 가드 1건 추가(`load_config` 상한 초과 파일 기본값 폴백).
+- **검증 기준**: `cargo test --no-default-features` 518 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

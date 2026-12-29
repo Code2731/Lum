@@ -186,7 +186,7 @@ pub async fn record_healing_decision(
 
 #[tauri::command]
 pub fn list_healing_dataset() -> Result<Vec<HealingRecord>> {
-    let content = match std::fs::read_to_string(dataset_path()) {
+    let content = match crate::fs_atomic::read_text_limited(&dataset_path(), 64 * 1024 * 1024) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(LumError::Io(format!("dataset 읽기 실패: {e}"))),

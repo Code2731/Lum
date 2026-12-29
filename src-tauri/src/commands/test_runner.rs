@@ -76,7 +76,7 @@ pub fn detect_test_command(cwd: &Path) -> Option<TestCommand> {
     // Node.js (package.json)
     let pkg_json = cwd.join("package.json");
     if pkg_json.exists() {
-        let content = std::fs::read_to_string(&pkg_json).ok()?;
+        let content = crate::fs_atomic::read_text_limited(&pkg_json, 1024 * 1024).ok()?;
         let pkg: serde_json::Value = serde_json::from_str(&content).ok()?;
         let has_test = pkg["scripts"]["test"].is_string();
         if has_test {

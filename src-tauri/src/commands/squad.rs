@@ -35,7 +35,7 @@ struct Store {
 }
 
 fn load_store() -> Store {
-    std::fs::read_to_string(squads_path())
+    crate::fs_atomic::read_text_limited(&squads_path(), 1024 * 1024)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()

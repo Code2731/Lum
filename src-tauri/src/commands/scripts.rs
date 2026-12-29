@@ -23,7 +23,7 @@ struct ScriptStore {
 
 fn load_store() -> ScriptStore {
     let path = scripts_path();
-    std::fs::read_to_string(&path)
+    crate::fs_atomic::read_text_limited(&path, 4 * 1024 * 1024)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()

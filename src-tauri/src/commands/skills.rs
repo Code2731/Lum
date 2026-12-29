@@ -82,7 +82,7 @@ fn load_store() -> Result<SkillStore> {
         return Ok(s);
     }
     let path = skills_path();
-    let store = match std::fs::read_to_string(&path) {
+    let store = match crate::fs_atomic::read_text_limited(&path, 8 * 1024 * 1024) {
         Ok(content) => {
             let stripped = content.strip_prefix('\u{feff}').unwrap_or(&content);
             serde_json::from_str(stripped).map_err(|e| LumError::Config(e.to_string()))?

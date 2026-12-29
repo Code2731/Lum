@@ -56,7 +56,7 @@ struct WorkspaceStore {
 
 fn load_store() -> WorkspaceStore {
     let path = workspace_path();
-    match std::fs::read_to_string(&path) {
+    match crate::fs_atomic::read_text_limited(&path, 8 * 1024 * 1024) {
         Ok(s) => match serde_json::from_str(&s) {
             Ok(store) => store,
             Err(err) => {

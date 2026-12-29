@@ -113,6 +113,7 @@ HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF 
 - 음성 녹음 데이터도 Unix에서 `~/.lum_whisper`·`recordings` 디렉터리를 `0700`, 녹음 WAV와 기본 훅 템플릿 파일을 `0600`으로 생성합니다.
 - Whisper 모델 저장 폴더(`~/.lum_whisper/models`)도 Unix `0700`으로 제한하고, `.part-*` 임시 모델 파일은 생성 시점부터 `0600`으로 만들어 flush·`fsync` 후 rename합니다. 실패·rename 실패 시 임시 파일을 삭제합니다.
 - 설정 파일 손상 시 `.bak` 백업으로 복구합니다.
+- 영속 저장소 로드도 `read_text_limited`로 상한을 둡니다: config·MCP·SSH·scripts 4MB, session·workspace·skills·LoRA runs 8MB, history 32MB, memory·healing dataset 64MB, squad·ReAct backup manifest·`package.json` 1MB. 비대화 파일이 앱 메모리를 소진하거나 손상 백업을 무한 복제하지 않게 합니다.
 
 ### 2.7 ReAct 변경 백업·되돌리기
 
@@ -241,7 +242,7 @@ npm run audit:rust
 - `audio::tests` — 보이스 훅 안전 게이트/경로 경계 + Whisper 다운로드 리다이렉트/크기 상한 + 전사 파일 1MB 상한
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
-- `save_config_*` — 원자 저장/백업 복구
+- `save_config_*` — 원자 저장/백업 복구, `load_config` 상한 초과 파일 기본값 폴백
 - `fs_atomic::tests` — 원자 쓰기 잔여물 없음, Unix 0700/0600 권한, 상한 텍스트 읽기(`read_text_limited`) 크기/UTF-8 검증
 - `react_agent_undo_*` — 백업/복원 정합성
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb 등)

@@ -297,7 +297,7 @@ fn config_path() -> std::path::PathBuf {
 
 pub fn load_config() -> Result<AppConfig> {
     let path = config_path();
-    match std::fs::read_to_string(&path) {
+    match crate::fs_atomic::read_text_limited(&path, 4 * 1024 * 1024) {
         Ok(content) => {
             // Windows의 PowerShell Out-File 등이 박는 UTF-8 BOM 제거 — 없으면 그대로
             let stripped = content.strip_prefix('\u{feff}').unwrap_or(&content);
@@ -788,6 +788,16 @@ mod tests {
                         .starts_with(".lum_config.json.tmp-")
                 });
             assert!(!temp_leftover, "설정 임시 파일이 남아 있으면 안 됨");
+        });
+    }
+
+    #[test]
+    fn load_config은_상한_초과_파일을_기본값으로_처리한다() {
+        with_temp_home(|| {
+            let path = config_path();
+            std::fs::write(&path, vec![b' '; 4 * 1024 * 1024 + 1]).unwrap();
+            let loaded = load_config().expect("상한 초과 설정은 기본값으로 폴백");
+            assert_eq!(loaded, AppConfig::default());
         });
     }
 

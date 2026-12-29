@@ -3,7 +3,6 @@ use crate::commands::rag::embed;
 use crate::commands::recall_backend;
 use crate::fs_atomic;
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -34,7 +33,7 @@ fn history_path() -> std::path::PathBuf {
 }
 
 fn load() -> HistoryStore {
-    fs::read_to_string(history_path())
+    fs_atomic::read_text_limited(&history_path(), 32 * 1024 * 1024)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()

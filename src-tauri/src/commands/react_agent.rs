@@ -3212,7 +3212,7 @@ fn write_backup_manifest(backup: &ReactBackup) -> std::result::Result<(), String
 }
 
 fn load_backup_manifest(run_dir: &Path) -> Option<BackupManifest> {
-    let data = std::fs::read_to_string(manifest_path(run_dir)).ok()?;
+    let data = crate::fs_atomic::read_text_limited(&manifest_path(run_dir), 1024 * 1024).ok()?;
     serde_json::from_str(&data).ok()
 }
 
