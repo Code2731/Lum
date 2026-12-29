@@ -15,11 +15,13 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 use tokio::process::Command as TokioCommand;
 use tokio::sync::oneshot;
 
 const MAX_LOG_TAIL: usize = 80;
+/// 학습 프로세스 로그 한 줄 상한 — 개행 없는 대용량 출력/저장 파일 비대화 방지.
+const MAX_FORGE_LOG_LINE_BYTES: usize = 4 * 1024;
 
 const SUPPORTED_RUNTIMES: &[&str] = &["mlx-lm", "axolotl"];
 
@@ -84,7 +86,7 @@ struct ForgeStore {
 
 fn load_store() -> ForgeStore {
     let path = runs_index_path();
-    let Ok(data) = std::fs::read_to_string(&path) else {
+    let Ok(data) = fs_atomic::read_text_limited(&path, 8 * 1024 * 1024) else {
         return ForgeStore::default();
     };
     match serde_json::from_str(&data) {
@@ -165,14 +167,17 @@ fn python_bin() -> &'static str {
 }
 
 async fn detect_python_module(module: &str) -> bool {
-    TokioCommand::new(python_bin())
-        .args(["-c", &format!("import {module}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await
-        .map(|s| s.success())
-        .unwrap_or(false)
+    let mut cmd = TokioCommand::new(python_bin());
+    cmd.args(["-c", &format!("import {module}")]);
+    crate::process_io::output_capped_tokio(
+        &mut cmd,
+        64 * 1024,
+        64 * 1024,
+        Some(std::time::Duration::from_secs(15)),
+    )
+    .await
+    .map(|out| out.status.success())
+    .unwrap_or(false)
 }
 
 #[derive(Serialize)]
@@ -625,6 +630,47 @@ async fn try_auto_hot_swap(app: &AppHandle, run_id: &str) {
     }
 }
 
+/// 개행까지 읽되 `max_bytes`를 넘는 부분은 버리고 잘림 표시를 붙인다.
+async fn next_line_bounded<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    let mut kept = Vec::new();
+    let mut truncated = false;
+    loop {
+        let chunk = reader.fill_buf().await?;
+        if chunk.is_empty() {
+            if kept.is_empty() && !truncated {
+                return Ok(None);
+            }
+            break;
+        }
+        let newline = chunk.iter().position(|&b| b == b'\n');
+        let take = newline.map(|pos| pos + 1).unwrap_or(chunk.len());
+        let remaining = max_bytes.saturating_sub(kept.len());
+        if remaining > 0 {
+            let keep = remaining.min(take);
+            kept.extend_from_slice(&chunk[..keep]);
+            if keep < take {
+                truncated = true;
+            }
+        } else {
+            truncated = true;
+        }
+        reader.consume(take);
+        if newline.is_some() {
+            break;
+        }
+    }
+    let mut line = String::from_utf8_lossy(&kept)
+        .trim_end_matches(['\r', '\n'])
+        .to_string();
+    if truncated {
+        line.push_str("… (잘림)");
+    }
+    Ok(Some(line))
+}
+
 fn spawn_stream_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     app: AppHandle,
     run_id: String,
@@ -632,8 +678,8 @@ fn spawn_stream_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     reader: R,
 ) {
     tokio::spawn(async move {
-        let mut lines = BufReader::new(reader).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut reader = BufReader::new(reader);
+        while let Ok(Some(line)) = next_line_bounded(&mut reader, MAX_FORGE_LOG_LINE_BYTES).await {
             push_log_line(&run_id, &line);
             let _ = app.emit(
                 "lora_forge_progress",
@@ -968,6 +1014,24 @@ mod tests {
         // alpha = rank * 2
         assert!(y.contains("lora_alpha: 16"));
         assert!(y.contains("chat_template: chatml"));
+    }
+
+    #[tokio::test]
+    async fn next_line_bounded_는_긴_줄을_상한에서_자른다() {
+        let data = format!("short\n{}\nlast\n", "x".repeat(100));
+        let mut reader = BufReader::new(data.as_bytes());
+        assert_eq!(
+            next_line_bounded(&mut reader, 20).await.unwrap().as_deref(),
+            Some("short")
+        );
+        let long = next_line_bounded(&mut reader, 20).await.unwrap().unwrap();
+        assert!(long.starts_with(&"x".repeat(20)), "{long}");
+        assert!(long.ends_with("… (잘림)"), "{long}");
+        assert_eq!(
+            next_line_bounded(&mut reader, 20).await.unwrap().as_deref(),
+            Some("last")
+        );
+        assert!(next_line_bounded(&mut reader, 20).await.unwrap().is_none());
     }
 
     #[test]

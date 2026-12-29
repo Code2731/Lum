@@ -50,6 +50,16 @@ async fn detect_gpu() -> (String, bool, String) {
     ("none".to_string(), false, String::new())
 }
 
+#[cfg(not(target_os = "macos"))]
+fn run_hardware_command(cmd: &str, extra: &[&str]) -> Option<String> {
+    let mut command = std::process::Command::new(cmd);
+    command.args(extra);
+    crate::process_io::output_capped(&mut command, 256 * 1024, 16 * 1024)
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).to_string())
+}
+
 // NVML 우선 (Windows/Linux) → nvidia-smi → wmic 폴백
 #[cfg(not(target_os = "macos"))]
 pub fn get_gpu_vram_gb() -> Option<f32> {
@@ -58,30 +68,26 @@ pub fn get_gpu_vram_gb() -> Option<f32> {
         return Some(gb);
     }
     // 2. nvidia-smi (fork 비용)
-    if let Ok(out) = std::process::Command::new("nvidia-smi")
-        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
-        .output()
-    {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout);
-            if let Ok(mb) = s.trim().lines().next().unwrap_or("").trim().parse::<f32>() {
-                return Some((mb / 1024.0 * 10.0).round() / 10.0);
-            }
+    if let Some(s) = run_hardware_command(
+        "nvidia-smi",
+        &["--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+    ) {
+        if let Ok(mb) = s.trim().lines().next().unwrap_or("").trim().parse::<f32>() {
+            return Some((mb / 1024.0 * 10.0).round() / 10.0);
         }
     }
     // 3. wmic (Windows 전용 폴백, AMD/Intel도 감지) — Windows 11 25H2부터 deprecated
     #[cfg(windows)]
-    if let Ok(out) = std::process::Command::new("wmic")
-        .args([
+    if let Some(s) = run_hardware_command(
+        "wmic",
+        &[
             "path",
             "Win32_VideoController",
             "get",
             "AdapterRAM",
             "/format:list",
-        ])
-        .output()
-    {
-        let s = String::from_utf8_lossy(&out.stdout);
+        ],
+    ) {
         let mut max_bytes: u64 = 0;
         for line in s.lines() {
             if let Some(val) = line.trim().strip_prefix("AdapterRAM=") {
@@ -100,16 +106,14 @@ pub fn get_gpu_vram_gb() -> Option<f32> {
     // 4. PowerShell registry — qwMemorySize는 REG_QWORD(64-bit)로 4GB 이상 정확.
     //    wmic/Get-CimInstance의 AdapterRAM(32-bit DWORD)은 4GB 제한이 있어 RTX 3080 10GB가 4GB로 잘려나옴.
     #[cfg(windows)]
-    if let Ok(out) = std::process::Command::new("powershell")
-        .args([
+    if let Some(s) = run_hardware_command("powershell",
+        &[
             "-NoProfile",
             "-NonInteractive",
             "-Command",
             "Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\*' -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue | ForEach-Object { $_.'HardwareInformation.qwMemorySize' } | Sort-Object -Descending | Select-Object -First 1",
-        ])
-        .output()
-    {
-        let s = String::from_utf8_lossy(&out.stdout);
+        ],
+    ) {
         if let Ok(bytes) = s.trim().parse::<u64>() {
             if bytes > 0 {
                 let gb = bytes as f32 / 1024.0 / 1024.0 / 1024.0;
@@ -119,16 +123,14 @@ pub fn get_gpu_vram_gb() -> Option<f32> {
     }
     // 5. PowerShell Get-CimInstance — 32-bit AdapterRAM 폴백 (wmic 미설치 환경)
     #[cfg(windows)]
-    if let Ok(out) = std::process::Command::new("powershell")
-        .args([
+    if let Some(s) = run_hardware_command("powershell",
+        &[
             "-NoProfile",
             "-NonInteractive",
             "-Command",
             "(Get-CimInstance Win32_VideoController | Where-Object {$_.AdapterRAM -gt 0} | Sort-Object AdapterRAM -Descending | Select-Object -First 1).AdapterRAM",
-        ])
-        .output()
-    {
-        let s = String::from_utf8_lossy(&out.stdout);
+        ],
+    ) {
         if let Ok(bytes) = s.trim().parse::<u64>() {
             if bytes > 0 {
                 let gb = bytes as f32 / 1024.0 / 1024.0 / 1024.0;

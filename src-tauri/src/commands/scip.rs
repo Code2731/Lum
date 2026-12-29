@@ -7,10 +7,11 @@ use std::process::{Command as StdCommand, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tokio::process::Command as TokioCommand;
-use tokio::time::timeout;
 
 const SCIP_BUILD_TIMEOUT_SECS: u64 = 120;
 const SCIP_BUILD_LOG_LIMIT: usize = 2048;
+/// SCIP 빌드 중 상한 버퍼링 후 tail만 반환 — 대용량 로그 OOM 방지.
+const MAX_SCIP_BUILD_CAPTURE_BYTES: usize = 1024 * 1024;
 const SCIP_QUERY_OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 
 // 자동 재빌드는 opt-in 설정이 켜져 있을 때만 수행.
@@ -432,9 +433,11 @@ fn parse_scip_print_json(binary: &str, index_path: &Path) -> Option<Vec<Value>> 
     ];
 
     for args in candidates {
-        let output = StdCommand::new(binary).args(&args).output();
+        let mut cmd = StdCommand::new(binary);
+        cmd.args(&args);
+        let output = crate::process_io::output_capped(&mut cmd, SCIP_QUERY_OUTPUT_LIMIT, 64 * 1024);
         if let Ok(out) = output {
-            if !out.status.success() {
+            if !out.status.success() || out.stdout_truncated {
                 continue;
             }
             let text = String::from_utf8_lossy(&out.stdout);
@@ -877,52 +880,37 @@ fn build_command_candidates(index_path: &Path) -> Vec<Vec<String>> {
 async fn try_build_index(binary: &str, args: Vec<String>, cwd: &Path) -> ScipCommandAttempt {
     let command = format!("{} {}", binary, args.join(" "));
     let mut proc = TokioCommand::new(binary);
-    proc.args(&args)
-        .current_dir(cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    proc.args(&args).current_dir(cwd);
 
-    let child = match proc.spawn() {
-        Ok(child) => child,
-        Err(err) => {
-            return ScipCommandAttempt {
-                command,
-                exit_code: None,
-                timed_out: false,
-                stdout: String::new(),
-                stderr: format!("spawn 실패: {err}"),
-            };
-        }
-    };
-
-    let output = timeout(
-        Duration::from_secs(SCIP_BUILD_TIMEOUT_SECS),
-        child.wait_with_output(),
+    let output = crate::process_io::output_capped_tokio(
+        &mut proc,
+        MAX_SCIP_BUILD_CAPTURE_BYTES,
+        MAX_SCIP_BUILD_CAPTURE_BYTES,
+        Some(Duration::from_secs(SCIP_BUILD_TIMEOUT_SECS)),
     )
     .await;
 
     match output {
-        Ok(Ok(out)) => ScipCommandAttempt {
+        Ok(out) => ScipCommandAttempt {
             command,
             exit_code: out.status.code(),
             timed_out: false,
             stdout: trim_bytes_tail(&String::from_utf8_lossy(&out.stdout), SCIP_BUILD_LOG_LIMIT),
             stderr: trim_bytes_tail(&String::from_utf8_lossy(&out.stderr), SCIP_BUILD_LOG_LIMIT),
         },
-        Ok(Err(err)) => ScipCommandAttempt {
-            command,
-            exit_code: None,
-            timed_out: false,
-            stdout: String::new(),
-            stderr: format!("wait_with_output 실패: {err}"),
-        },
-        Err(_) => ScipCommandAttempt {
+        Err(err) if err.kind() == std::io::ErrorKind::TimedOut => ScipCommandAttempt {
             command,
             exit_code: None,
             timed_out: true,
             stdout: String::new(),
             stderr: "타임아웃".to_string(),
+        },
+        Err(err) => ScipCommandAttempt {
+            command,
+            exit_code: None,
+            timed_out: false,
+            stdout: String::new(),
+            stderr: format!("명령 실행 실패: {err}"),
         },
     }
 }

@@ -104,6 +104,7 @@ HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF 
 - 워크스페이스 소스 편집(`edit_apply`, ReAct `write_file`/`apply_patch`)도 `atomic_write_preserve_permissions`로 원자 교체합니다 — 기존 파일 권한은 보존하고, 신규 파일은 Unix 0600으로 생성합니다.
 - `edit_apply`/ReAct `apply_patch`의 대상 파일 읽기는 8MB 상한(`read_text_limited`)을 적용합니다.
 - 로컬 git 명령 출력은 `process_io::output_capped`로 제한합니다(git diff/stat 4MB, 컨텍스트·squad git 1MB, MCP `git_diff` 4MB, stderr 64KB). 두 스트림을 별도 스레드로 동시에 읽어 파이프 교착 없이 초과분을 버립니다.
+- 보조 프로세스도 상한을 둡니다: SCIP `print` 8MB·인덱스 빌드 1MB 버퍼(120초 타임아웃 kill), LoRA 학습 로그 4KB/줄·Python 런타임 감지 15초 타임아웃, 하드웨어 감지 명령 256KB, `ps` 1MB. `~/.lum_lora_runs.json` 로드도 8MB 상한을 둡니다.
 - HuggingFace 모델 다운로드(`mistral_setup`, `models`)는 임시 `.lum-part-*` 파일에 스트리밍 → `Content-Length` 일치 검증(`http_client::verify_download_complete`) → `fsync` → `rename`으로 교체하고, 실패/취소 시 임시 파일·미완성 모델 디렉터리·취소 맵을 정리합니다. 부분·손상 파일이 캐시된 모델로 로드되지 않습니다.
 - 셸 통합용 bash/zsh init 파일은 공용 `/tmp` 고정 경로 대신 사용자 홈의 `~/.lum_shell_init/`(Unix 0700) 아래에 원자 0600 파일로 생성합니다 — 다른 로컬 사용자의 파일 선점·교체를 방지합니다.
 - Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
@@ -234,6 +235,7 @@ npm run audit:rust
 - `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 공용 HTTPS 리다이렉트 정책(HTTP/메타데이터 차단) + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + AI 스트림 누적 상한(`account_stream_bytes`) + 다운로드 길이 불일치 검증
 - `models::tests` — HF 파일 경로 traversal 거부 + HF HTTP 코드 분류
 - `process_io::tests` — 상한 출력 수집(동기·비동기 양쪽 파이프 동시 drain, 초과분 폐기, 비동기 타임아웃 kill) 및 `mcp::tests` `read_line_capped` 경계/초과 거부
+- `lora_forge::tests` — `next_line_bounded` 긴 줄 절단/잘림 표시 경계
 - `audio::tests` — 보이스 훅 안전 게이트/경로 경계 + Whisper 다운로드 리다이렉트/크기 상한 + 전사 파일 1MB 상한
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트

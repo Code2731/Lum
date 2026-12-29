@@ -16,10 +16,9 @@ pub struct XllmModelInfo {
 /// `/v1/models`가 캐시 목록을 MRU 순으로 반환해 첫 엔트리가 로드된 모델과 다른 문제 우회.
 #[cfg(not(windows))]
 fn detect_mlx_loaded_model() -> Option<String> {
-    let out = std::process::Command::new("ps")
-        .args(["-Ao", "command="])
-        .output()
-        .ok()?;
+    let mut cmd = std::process::Command::new("ps");
+    cmd.args(["-Ao", "command="]);
+    let out = crate::process_io::output_capped(&mut cmd, 1024 * 1024, 64 * 1024).ok()?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     for line in stdout.lines() {
         if !line.contains("mlx_lm.server") {

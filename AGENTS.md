@@ -254,7 +254,12 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `process_io::output_capped_tokio` 신규 — 비동기 자식 프로세스 stdout/stderr 각 상한 수집, 양쪽 파이프 동시 drain, 타임아웃 시 `start_kill` + `kill_on_drop`.
   - `audio.rs` — 보이스 훅 셸(`run_shell_capture`)·스크립트(`run_script_capture`)·`whisper-cli` 실행을 `.output()`에서 공용 상한 캡처(각 1MB)로 전환.
   - 회귀 가드 2건 추가(`process_io` 비동기 상한/타임아웃 kill).
-- **검증 기준**: `cargo test --no-default-features` 516 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 204 — SCIP·LoRA Forge·하드웨어 프로세스 상한**:
+  - `scip.rs` — `print` 출력 8MB 상한(초과/절단 시 후보 건너뜀), 인덱스 빌드 1MB 버퍼 + 120초 타임아웃(kill)으로 `wait_with_output` 대체.
+  - `lora_forge.rs` — 학습 로그를 4KB/줄 상한(`next_line_bounded`, 절단 표시)으로 스트리밍, Python 런타임 감지 15초 타임아웃, `~/.lum_lora_runs.json` 로드 8MB 상한.
+  - `hardware.rs` — nvidia-smi/wmic/powershell 감지 명령 256KB 상한, `xllm.rs` `ps` 출력 1MB 상한.
+  - 회귀 가드 1건 추가(`lora_forge` 긴 줄 절단).
+- **검증 기준**: `cargo test --no-default-features` 517 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 
