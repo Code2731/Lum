@@ -326,6 +326,103 @@ fn is_dangerous_device_path(word: &str) -> bool {
         || word.starts_with("/dev/mmcblk")
 }
 
+fn is_dangerous_device_arg(word: &str) -> bool {
+    let cleaned = word
+        .trim_matches(|c| matches!(c, '\'' | '"' | ','))
+        .rsplit('=')
+        .next()
+        .unwrap_or(word);
+    is_dangerous_device_path(cleaned)
+}
+
+/// chmod 변형(재귀 치명 대상 / 월드 쓰기 권한)을 분석한다.
+/// 반환: Some((blocked, matched_pattern)) — blocked면 Blocked, 아니면 Dangerous.
+fn analyze_chmod(segment: &str) -> Option<(bool, String)> {
+    let words = segment_words(segment);
+    for (idx, word) in words.iter().enumerate() {
+        let base = word.rsplit('/').next().unwrap_or(word);
+        if base != "chmod" && base != "chmod.exe" {
+            continue;
+        }
+        let mut recursive = false;
+        let mut args = Vec::new();
+        for arg in words.iter().skip(idx + 1) {
+            if arg.starts_with("--") {
+                if arg == "--recursive" {
+                    recursive = true;
+                }
+                continue;
+            }
+            if arg.starts_with('-') && arg.len() > 1 {
+                if arg.chars().skip(1).any(|c| c == 'r' || c == 'R') {
+                    recursive = true;
+                }
+                continue;
+            }
+            args.push(arg.as_str());
+        }
+        let Some(mode) = args.first() else {
+            continue;
+        };
+        let mode = mode.to_lowercase();
+        let targets = &args[1..];
+        if recursive
+            && targets
+                .iter()
+                .any(|target| is_catastrophic_target(&target.to_lowercase()))
+        {
+            return Some((
+                true,
+                format!(
+                    "chmod 치명적 대상 재귀 권한 변경: {}",
+                    targets.first().copied().unwrap_or(mode.as_str())
+                ),
+            ));
+        }
+        let symbolic_world_writable = match mode.split_once('+').or_else(|| mode.split_once('=')) {
+            Some((who, perms)) => {
+                perms.contains('w') && (who.is_empty() || who.contains('a') || who.contains('o'))
+            }
+            None => false,
+        };
+        let world_writable =
+            mode.contains("777") || mode.contains("666") || symbolic_world_writable;
+        if world_writable {
+            return Some((false, format!("월드 쓰기 권한 부여: chmod {mode}")));
+        }
+    }
+    None
+}
+
+/// 디스크/파티션 파괴 도구가 블록 디바이스를 대상으로 하는지 분석한다.
+/// 반환: Some((blocked, matched_pattern)) — 디바이스 대상이면 Blocked, 파괴 도구 일반 사용은 Dangerous.
+fn analyze_disk_tool(segment: &str) -> Option<(bool, String)> {
+    let words = segment_words(segment);
+    for word in &words {
+        let base = word.rsplit('/').next().unwrap_or(word);
+        let base = base.trim_end_matches(".exe");
+        if !matches!(
+            base,
+            "wipefs" | "blkdiscard" | "sgdisk" | "sfdisk" | "parted" | "fdisk" | "mkswap" | "shred"
+        ) {
+            continue;
+        }
+        if words.iter().skip(1).any(|w| is_dangerous_device_arg(w)) {
+            return Some((
+                true,
+                format!("디스크 파괴 도구로 블록 디바이스 조작: {base}"),
+            ));
+        }
+        // fdisk/parted의 -l/--list는 조회 목적이므로 허용한다.
+        let is_list_only =
+            matches!(base, "fdisk" | "parted") && words.iter().any(|w| w == "-l" || w == "--list");
+        if !is_list_only {
+            return Some((false, format!("디스크 파괴 가능 도구: {base}")));
+        }
+    }
+    None
+}
+
 fn is_device_write(segment: &str) -> Option<String> {
     let words = segment_words(segment);
     for word in &words {
@@ -399,6 +496,20 @@ pub fn verify_command_safety(command: String) -> CommandSafetyReport {
                 vec![pattern],
             );
         }
+        if let Some((true, pattern)) = analyze_chmod(segment) {
+            return report(
+                SecurityLevel::Blocked,
+                format!("치명적인 권한 변경 명령이 감지되었습니다: {pattern}"),
+                vec![pattern],
+            );
+        }
+        if let Some((true, pattern)) = analyze_disk_tool(segment) {
+            return report(
+                SecurityLevel::Blocked,
+                format!("디스크 파괴 명령이 감지되었습니다: {pattern}"),
+                vec![pattern],
+            );
+        }
         if is_powershell_root_delete(segment) {
             return report(
                 SecurityLevel::Blocked,
@@ -432,6 +543,12 @@ pub fn verify_command_safety(command: String) -> CommandSafetyReport {
             structured_danger.push("PowerShell 루트 재귀 삭제".to_string());
         }
         if let Some(pattern) = is_device_write(segment) {
+            structured_danger.push(pattern);
+        }
+        if let Some((false, pattern)) = analyze_chmod(segment) {
+            structured_danger.push(pattern);
+        }
+        if let Some((false, pattern)) = analyze_disk_tool(segment) {
             structured_danger.push(pattern);
         }
         if let Some(pattern) = is_power_command(segment) {
@@ -589,6 +706,55 @@ mod tests {
             level_of("pwsh -EncodedCommand SQBFAFgA"),
             SecurityLevel::Dangerous
         ));
+    }
+
+    #[test]
+    fn chmod_변형은_치명적_대상이면_차단되고_월드쓰기면_위험이다() {
+        for command in ["chmod -R 777 /", "chmod -R 755 /etc"] {
+            assert!(
+                matches!(level_of(command), SecurityLevel::Blocked),
+                "차단되어야 함: {command}"
+            );
+        }
+        for command in [
+            "chmod 0777 script.sh",
+            "chmod -R 777 ./build",
+            "chmod a+rwx script.sh",
+            "chmod o+w notes.txt",
+        ] {
+            assert!(
+                matches!(level_of(command), SecurityLevel::Dangerous),
+                "위험이어야 함: {command}"
+            );
+        }
+        assert!(matches!(
+            level_of("chmod 755 script.sh"),
+            SecurityLevel::Safe
+        ));
+    }
+
+    #[test]
+    fn 디스크_파괴_도구는_디바이스_대상이면_차단되고_일반_사용은_위험이다() {
+        for command in [
+            "wipefs -a /dev/sda",
+            "fdisk /dev/nvme0n1",
+            "parted /dev/sdb mklabel gpt",
+            "blkdiscard /dev/sda1",
+            "sgdisk --zap-all /dev/sda",
+        ] {
+            assert!(
+                matches!(level_of(command), SecurityLevel::Blocked),
+                "차단되어야 함: {command}"
+            );
+        }
+        for command in ["shred -u notes.txt", "wipefs -a disk.img"] {
+            assert!(
+                matches!(level_of(command), SecurityLevel::Dangerous),
+                "위험이어야 함: {command}"
+            );
+        }
+        assert!(matches!(level_of("fdisk -l"), SecurityLevel::Safe));
+        assert!(matches!(level_of("parted --list"), SecurityLevel::Safe));
     }
 
     #[test]

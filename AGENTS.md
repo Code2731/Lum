@@ -273,7 +273,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `context.rs` `append_file`이 `path_guard::is_sensitive_file`로 `.env`/`credentials*`/키 파일을 AI 컨텍스트에서 제외.
   - `append_dir` 스캔을 최대 5000개 항목·깊이 32로 제한, 초과 시 생략 표시.
   - 회귀 가드 1건 추가(민감 파일 제외 — 디렉토리/직접 파일 경로).
-- **검증 기준**: `cargo test --no-default-features` 520 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 209 — sandbox 권한·디스크 유틸리티 분류 보강**:
+  - `chmod` 구조적 분석: 재귀 `chmod` 치명적 대상은 Blocked, `0777`/`666`/`a+rwx`/`o+w` 등 월드 쓰기 권한은 Dangerous.
+  - 디스크 파괴 도구(`wipefs`/`blkdiscard`/`sgdisk`/`sfdisk`/`parted`/`fdisk`/`mkswap`/`shred`) 블록 디바이스 대상은 Blocked, 일반 파괴 사용은 Dangerous(`fdisk -l`/`parted --list`는 Safe).
+  - 회귀 가드 2건 추가.
+- **검증 기준**: `cargo test --no-default-features` 522 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 
