@@ -110,13 +110,17 @@ pub fn list_enabled_servers() -> Vec<McpServerSpec> {
         .collect()
 }
 
-fn command_exists(command: &str) -> bool {
-    Command::new(command)
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok()
+async fn command_exists(command: &str) -> bool {
+    let mut cmd = tokio::process::Command::new(command);
+    cmd.arg("--version");
+    crate::process_io::output_capped_tokio(
+        &mut cmd,
+        64 * 1024,
+        64 * 1024,
+        Some(std::time::Duration::from_secs(5)),
+    )
+    .await
+    .is_ok()
 }
 
 fn recommended_servers_catalog() -> Vec<McpRecommendedServer> {
@@ -614,7 +618,7 @@ pub async fn mcp_install_recommended(
     let rec =
         find_recommended_server(&name).ok_or_else(|| format!("알 수 없는 추천 서버: {}", name))?;
 
-    if !command_exists(&rec.command) {
+    if !command_exists(&rec.command).await {
         return Err(format!(
             "실행 파일을 찾을 수 없습니다: {} (PATH를 확인하세요)",
             rec.command
@@ -813,6 +817,13 @@ mod tests {
     #[test]
     fn server_spec_name_required() {
         assert!(save_mcp_server(McpServerSpec::default()).is_err());
+    }
+
+    #[tokio::test]
+    async fn command_exists_는_없는_명령을_false로_빠르게_판정한다() {
+        assert!(!command_exists("lum-definitely-missing-command-xyz").await);
+        let shell = if cfg!(windows) { "cmd" } else { "sh" };
+        assert!(command_exists(shell).await);
     }
 
     #[test]

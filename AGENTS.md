@@ -309,7 +309,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `fs_atomic::create_private_new_file_sync` 추가(`create_new` + Unix 0600).
   - `write_file`(`overwrite=false`)는 `create_new` 생성 후 `write_all`→`sync_all`, 성공 후 `record_created_file`로 `Created` 백업 기록(실패 시 생성 파일 삭제).
   - `overwrite=true`는 기존 백업→원자 교체 경로 유지.
-- **검증 기준**: `cargo test --no-default-features` 528 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 218 — MCP 설치 명령 확인 타임아웃·출력 상한**:
+  - `mcp::command_exists`를 동기 `.status()`에서 `output_capped_tokio`(5초 타임아웃, 64KB 상한)로 전환.
+  - 회귀 가드 1건 추가(없는 명령 false / 셸 명령 true).
+- **검증 기준**: `cargo test --no-default-features` 529 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 
