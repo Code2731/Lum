@@ -176,6 +176,52 @@ pub fn prepare_child_dir(root: &Path, name: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// canonical 루트 아래 `target`이 존재하는 안전한 디렉터리면 canonical 경로를 반환한다.
+/// 없으면 None, symlink/비디렉터리/루트 밖이면 오류.
+pub fn resolve_existing_dir_under(
+    canonical_root: &Path,
+    target: &Path,
+) -> Result<Option<PathBuf>, String> {
+    match std::fs::symlink_metadata(target) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("경로 확인 실패 ({}): {e}", target.display())),
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "심볼릭 링크 디렉터리는 사용할 수 없습니다: {}",
+                    target.display()
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(format!("디렉터리가 아닙니다: {}", target.display()));
+            }
+            let canonical = std::fs::canonicalize(target)
+                .map_err(|e| format!("디렉터리 해석 실패 ({}): {e}", target.display()))?;
+            ensure_within(canonical_root, &canonical)?;
+            if canonical == canonical_root {
+                return Err(format!(
+                    "루트 자신은 삭제 대상이 아닙니다: {}",
+                    target.display()
+                ));
+            }
+            Ok(Some(canonical))
+        }
+    }
+}
+
+/// 루트의 단일 자식 이름으로 존재하는 안전한 디렉터리를 찾는다(없으면 None).
+pub fn resolve_existing_child_dir(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+    validate_single_component(name)?;
+    match std::fs::symlink_metadata(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("루트 경로 확인 실패 ({}): {e}", root.display())),
+        Ok(_) => {}
+    }
+    let canonical_root = std::fs::canonicalize(root)
+        .map_err(|e| format!("루트 경로 해석 실패 ({}): {e}", root.display()))?;
+    resolve_existing_dir_under(&canonical_root, &canonical_root.join(name))
+}
+
 /// `base_canonical` 하위 상대 경로에서 기존 구성요소에 심볼릭 링크가 있으면 거부한다.
 /// 아직 없는 구성요소는 통과하며, 최종 경로는 `safe_relative_join`으로 결합한다.
 pub fn safe_relative_target_within(base_canonical: &Path, rel: &str) -> Result<PathBuf, String> {
@@ -289,6 +335,27 @@ mod tests {
     }
 
     #[test]
+    fn resolve_existing_child_dir_는_안전한_디렉터리만_반환한다() {
+        let root = temp_dir("resolve_child");
+        std::fs::create_dir(root.join("safe")).unwrap();
+        let found = resolve_existing_child_dir(&root, "safe").unwrap().unwrap();
+        assert_eq!(found, std::fs::canonicalize(root.join("safe")).unwrap());
+        assert!(resolve_existing_child_dir(&root, "missing")
+            .unwrap()
+            .is_none());
+
+        std::fs::write(root.join("file"), "x").unwrap();
+        assert!(resolve_existing_child_dir(&root, "file").is_err());
+        assert!(resolve_existing_child_dir(&root, "../escape").is_err());
+
+        let outside = temp_dir("resolve_outside");
+        assert!(resolve_existing_dir_under(&root, &outside).is_err());
+        assert!(resolve_existing_dir_under(&root, &root).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
     fn prepare_child_dir_는_디렉터리를_생성하고_파일을_거부한다() {
         let dir = temp_dir("prepare_child");
         let child = prepare_child_dir(&dir, "org--repo").unwrap();
@@ -313,6 +380,7 @@ mod tests {
         let base = std::fs::canonicalize(&repo).unwrap();
         assert!(safe_relative_target_within(&base, "sub/file.bin").is_err());
         assert!(safe_relative_target_within(&base, "new/file.bin").is_ok());
+        assert!(resolve_existing_child_dir(&root, "linked").is_err());
 
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);

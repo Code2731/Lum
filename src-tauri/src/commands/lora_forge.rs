@@ -724,6 +724,9 @@ pub fn lora_forge_list() -> Result<Vec<ForgeRun>> {
 
 #[tauri::command]
 pub fn lora_forge_remove(run_id: String) -> Result<()> {
+    // 저장된 run_id로 런 디렉터리를 지우기 전에 단일 이름·경계를 검증한다.
+    let target_dir = crate::path_guard::resolve_existing_child_dir(&runs_dir(), &run_id)
+        .map_err(LumError::Security)?;
     // 실행 중이면 먼저 취소.
     if let Some(tx) = lock_cancels().remove(&run_id) {
         let _ = tx.send(());
@@ -738,7 +741,9 @@ pub fn lora_forge_remove(run_id: String) -> Result<()> {
         }
         save_store(&store)?;
     }
-    let _ = std::fs::remove_dir_all(runs_dir().join(&run_id));
+    if let Some(dir) = target_dir {
+        let _ = std::fs::remove_dir_all(dir);
+    }
     Ok(())
 }
 

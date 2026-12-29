@@ -359,17 +359,9 @@ pub async fn cancel_mistral_download(
 /// `safe_name`이 단일 폴더명(슬래시·.. 미포함)인지 검증 후 그 *디렉터리 한정*으로 제거.
 #[command]
 pub async fn delete_mistral_model(safe_name: String) -> Result<()> {
-    if safe_name.is_empty()
-        || safe_name.contains('/')
-        || safe_name.contains('\\')
-        || safe_name.contains("..")
-    {
-        return Err(LumError::AiEngine(format!(
-            "잘못된 모델 폴더명: {safe_name}"
-        )));
-    }
-    let dir = model_root_dir().join(&safe_name);
-    if dir.exists() {
+    let dir = crate::path_guard::resolve_existing_child_dir(&model_root_dir(), &safe_name)
+        .map_err(LumError::Security)?;
+    if let Some(dir) = dir {
         std::fs::remove_dir_all(&dir).map_err(|e| LumError::Io(e.to_string()))?;
     }
     Ok(())

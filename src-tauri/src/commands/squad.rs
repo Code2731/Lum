@@ -196,15 +196,32 @@ pub fn squad_remove(id: String) -> Result<(), String> {
     let squad = store.squads.remove(idx);
 
     let repo = PathBuf::from(&squad.repo_root);
-    // worktree remove 실패는 경고만 — 디렉터리가 이미 사라졌을 수 있음.
-    let _ = run_git(
-        &["worktree", "remove", "--force", &squad.worktree_path],
-        &repo,
-    );
+    // 저장된 worktree 경로가 squads 루트 밖/심볼릭 링크면 삭제하지 않는다.
+    let squads_root = squads_dir();
+    let safe_worktree = if squads_root.exists() {
+        let canonical_root = std::fs::canonicalize(&squads_root)
+            .map_err(|e| format!("squads 루트 해석 실패: {e}"))?;
+        crate::path_guard::resolve_existing_dir_under(
+            &canonical_root,
+            &PathBuf::from(&squad.worktree_path),
+        )?
+    } else {
+        None
+    };
+
+    if let Some(worktree) = &safe_worktree {
+        // worktree remove 실패는 경고만 — 디렉터리가 이미 사라졌을 수 있음.
+        let wt_arg = worktree.to_string_lossy().to_string();
+        let _ = run_git(&["worktree", "remove", "--force", &wt_arg], &repo);
+    }
     // 브랜치 삭제 — 다른 worktree에서 체크아웃 중이면 실패할 수 있음.
-    let _ = run_git(&["branch", "-D", &squad.branch], &repo);
-    // 디렉터리가 남아있으면 정리.
-    let _ = std::fs::remove_dir_all(&squad.worktree_path);
+    if validate_branch_name(&squad.branch).is_ok() {
+        let _ = run_git(&["branch", "-D", &squad.branch], &repo);
+    }
+    // 검증된 worktree 디렉터리만 정리.
+    if let Some(worktree) = safe_worktree {
+        let _ = std::fs::remove_dir_all(worktree);
+    }
 
     save_store(&store)?;
     Ok(())

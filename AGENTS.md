@@ -286,7 +286,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `fs_atomic::temp_sibling_path`(고유 숨김 임시 경로) + `create_private_new_file`(`create_new`, Unix 0600) 추가.
   - `models.rs`/`mistral_setup.rs` HF 다운로드 임시 파일을 `File::create`에서 교체 — 기존 파일/심볼릭 링크 덮어쓰기 방지.
   - 회귀 가드 1건 추가(고유 경로/이미 존재 시 실패/Unix 권한).
-- **검증 기준**: `cargo test --no-default-features` 524 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 212 — 로컬 삭제 명령 경로 경계 강화**:
+  - `path_guard::resolve_existing_dir_under`/`resolve_existing_child_dir` — 루트 하위 일반 디렉터리 canonical 경로만 반환(None 허용, symlink/밖/루트 자신 거부).
+  - `squad_remove`·`lora_forge_remove`·`delete_mistral_model`이 검증된 디렉터리만 `remove_dir_all`, squad 브랜치 삭제는 브랜치명 검증 후 실행.
+  - 회귀 가드 1건 추가(안전 디렉터리만 반환/탈출·파일·루트 거부).
+- **검증 기준**: `cargo test --no-default-features` 525 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 
