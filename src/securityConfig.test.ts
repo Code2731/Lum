@@ -35,6 +35,18 @@ describe("tauri security config", () => {
     expect(security.devCsp["connect-src"]).toContain("ws://");
   });
 
+  it("프로덕션 CSP script-src는 self만 허용하고 wasm/unsafe-eval을 허용하지 않는다", () => {
+    const csp = loadTauriConfig().app.security.csp;
+    expect(csp["script-src"].trim()).toBe("'self'");
+    expect(csp["script-src"]).not.toContain("unsafe-eval");
+    expect(csp["script-src"]).not.toContain("wasm");
+  });
+
+  it("프로덕션 CSP는 iframe을 전면 차단한다", () => {
+    const csp = loadTauriConfig().app.security.csp;
+    expect(csp["frame-src"]).toBe("'none'");
+  });
+
   it("프로덕션 CSP가 외부 스크립트/스타일 origin을 허용하지 않는다", () => {
     const csp = loadTauriConfig().app.security.csp;
     expect(csp["default-src"]).not.toMatch(/https?:\/\//);

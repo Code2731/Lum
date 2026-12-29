@@ -298,7 +298,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `edit_apply::safe_path`가 최종 대상 symlink와 민감 파일을 거부(ReAct/컨텍스트와 동일 정책).
   - 새 파일 생성을 `create_private_new_file`(create_new + Unix 0600) + `sync_all`로 전환.
   - 회귀 가드 1건 추가(민감 파일·Unix symlink 거부, 일반 편집 정상).
-- **검증 기준**: `cargo test --no-default-features` 527 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 215 — 프로덕션 CSP 최소화**:
+  - 프로덕션 `script-src`에서 `'wasm-unsafe-eval'` 제거(`'self'`만 허용), `frame-src`를 `'none'`으로 전면 차단.
+  - `securityConfig.test.ts` 회귀 가드 2건 추가, Vitest 2,198건·lint·build·bundle 통과.
+- **검증 기준**: `cargo test --no-default-features` 527 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

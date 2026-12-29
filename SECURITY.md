@@ -133,7 +133,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 ### 2.8 CSP·렌더링 경계
 
 - `src-tauri/tauri.conf.json`에 프로덕션 CSP와 dev CSP를 분리했습니다.
-- 프로덕션 CSP는 스크립트/스타일을 `'self'`로 제한하고 외부 CDN origin을 허용하지 않습니다. dev CSP는 Vite HMR용 loopback 연결만 추가로 허용합니다.
+- 프로덕션 CSP는 스크립트/스타일을 `'self'`로 제한하고 외부 CDN origin을 허용하지 않습니다. `script-src`는 `'self'`만 허용(`'wasm-unsafe-eval'` 제거), `frame-src`는 `'none'`으로 iframe을 전면 차단합니다. dev CSP는 Vite HMR용 loopback 연결·인라인/ eval만 추가로 허용합니다.
 - 미사용·고장난 동적 UI 샌드박스 컴포넌트(`DynamicUIRenderer`)와 `@babel/standalone` 의존을 제거해 원격 스크립트 실행 경로를 없앴습니다.
 - AI 채팅·문서 Markdown은 원시 HTML을 실행하지 않으며(`react-markdown` 기본), 링크는 `classifyMarkdownHref`로 `http(s)`/`mailto`만 허용합니다. `javascript:`/`data:`/`file:`/제어문자 포함 href는 클릭 불가 텍스트로 렌더링합니다 (`src/utils/markdownLinks.ts`).
 - 외부 `http(s)`/`mailto` Markdown 링크 클릭은 기본 웹뷰 이동을 막고(`preventDefault`) 스코프 제한된 `openUrl`로 시스템 브라우저/메일 핸들러에 위임합니다.
