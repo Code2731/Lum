@@ -290,7 +290,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `path_guard::resolve_existing_dir_under`/`resolve_existing_child_dir` — 루트 하위 일반 디렉터리 canonical 경로만 반환(None 허용, symlink/밖/루트 자신 거부).
   - `squad_remove`·`lora_forge_remove`·`delete_mistral_model`이 검증된 디렉터리만 `remove_dir_all`, squad 브랜치 삭제는 브랜치명 검증 후 실행.
   - 회귀 가드 1건 추가(안전 디렉터리만 반환/탈출·파일·루트 거부).
-- **검증 기준**: `cargo test --no-default-features` 525 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 213 — ReAct manifest 복원 경로 검증 순서 보강**:
+  - `restore_from_manifest`가 `create_dir_all` 전에 `safe_relative_target_within`으로 entry를 검증하고 `cwd`를 canonicalize.
+  - 백업 원본(`run_dir.join(rel)`)에도 같은 상대 경로/symlink 검증 적용.
+  - 회귀 가드 1건 추가(manifest traversal entry가 외부 디렉터리를 만들지 않음).
+- **검증 기준**: `cargo test --no-default-features` 526 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

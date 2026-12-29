@@ -125,6 +125,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 
 - 각 ReAct run은 `~/.lum_react_backup/`에 쓰기 직전 원본을 백업합니다.
 - `manifest.json`으로 앱 재시작 후에도 최근 run을 복원(`react_agent_undo`).
+- manifest 복원은 `cwd`를 canonicalize한 뒤 각 entry를 `safe_relative_target_within`으로 먼저 검증하고(디렉터리 생성·삭제·복사 전), 백업 원본 경로에도 같은 검증을 적용해 `../`/절대경로/심볼릭 링크로 작업공간 밖에 디렉터리·파일을 만들지 못하게 합니다.
 - 변경 파일은 `Low/Medium/High` 위험도로 분류되어 사후 일괄 표시됩니다.
 - 고위험: 빌드/설정 매니페스트, `.env*`, `scripts/`, CI 디렉터리. 저위험: 테스트 파일. 그 외 Medium.
 
@@ -252,7 +253,7 @@ npm run audit:rust
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
 - `save_config_*` — 원자 저장/백업 복구, `load_config` 상한 초과 파일 기본값 폴백
 - `fs_atomic::tests` — 원자 쓰기 잔여물 없음, Unix 0700/0600 권한, 상한 텍스트 읽기(`read_text_limited`) 크기/UTF-8 검증, 다운로드 임시 파일 고유명/`create_new`/0600 검증
-- `react_agent_undo_*` — 백업/복원 정합성, `format_dir_entries` 목록 항목/바이트 상한
+- `react_agent_undo_*` — 백업/복원 정합성, `format_dir_entries` 목록 항목/바이트 상한, manifest 복원 traversal 거부
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb, `chmod -R 777 /`, 디스크 파괴 도구 등)
 - `audio::tests` — 보이스 훅 env 명령 안전 게이트 및 스크립트 경로 경계(외부/하위/심볼릭 링크) + Whisper 다운로드 HTTPS 리다이렉트/크기 상한
 - `test_runner::tests` — 악성 `scripts.test` 자동 감지 제외, 위험한 사용자 지정 테스트 명령 거부

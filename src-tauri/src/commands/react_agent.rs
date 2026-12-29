@@ -3292,23 +3292,34 @@ fn latest_recoverable_run_in(roots: &[PathBuf]) -> Option<(PathBuf, BackupManife
 /// manifest만으로 이전 run의 변경을 복원한다. 성공/실패 항목을 UndoReport로 반환.
 fn restore_from_manifest(run_dir: &Path, manifest: &BackupManifest) -> UndoReport {
     let mut report = UndoReport::default();
-    let cwd = PathBuf::from(&manifest.cwd);
-    if manifest.cwd.trim().is_empty() || !cwd.is_absolute() || cwd.parent().is_none() {
+    let raw_cwd = PathBuf::from(&manifest.cwd);
+    if manifest.cwd.trim().is_empty() || !raw_cwd.is_absolute() || raw_cwd.parent().is_none() {
         report.errors.push(format!(
             "백업 manifest의 cwd가 유효하지 않습니다: {}",
             manifest.cwd
         ));
         return report;
     }
+    let cwd = match std::fs::canonicalize(&raw_cwd) {
+        Ok(path) if path.is_dir() => path,
+        _ => {
+            report.errors.push(format!(
+                "백업 manifest의 cwd를 해석할 수 없습니다: {}",
+                manifest.cwd
+            ));
+            return report;
+        }
+    };
 
     for (rel, kind) in &manifest.entries {
-        let abs = cwd.join(rel);
-        if !abs.starts_with(&cwd) {
-            report
-                .errors
-                .push(format!("{}: cwd 경계 외 — 복원 skip", abs.display()));
-            continue;
-        }
+        // 디렉터리 생성·삭제·복사 전에 먼저 상대 경로와 기존 symlink를 검증한다.
+        let abs = match crate::path_guard::safe_relative_target_within(&cwd, rel) {
+            Ok(path) => path,
+            Err(e) => {
+                report.errors.push(format!("{rel}: {e}"));
+                continue;
+            }
+        };
         if let Some(parent) = abs.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
                 report.errors.push(format!(
@@ -3331,7 +3342,15 @@ fn restore_from_manifest(run_dir: &Path, manifest: &BackupManifest) -> UndoRepor
                     .push(format!("{}: 삭제 실패 — {e}", abs.display())),
             },
             "original" => {
-                let src = run_dir.join(rel);
+                let src = match crate::path_guard::safe_relative_target_within(run_dir, rel) {
+                    Ok(path) => path,
+                    Err(e) => {
+                        report
+                            .errors
+                            .push(format!("{rel}: 백업 원본 경로 거부 — {e}"));
+                        continue;
+                    }
+                };
                 match std::fs::copy(&src, &abs) {
                     Ok(_) => report.restored.push(abs.display().to_string()),
                     Err(e) => report
@@ -7259,6 +7278,28 @@ ANSWER: 2 + 2는 4입니다."#,
         assert!(!proj.join("new.txt").exists());
         assert_eq!(report.restored.len(), 1);
         assert_eq!(report.removed.len(), 1);
+    }
+
+    #[test]
+    fn manifest_복원은_경로_traversal을_거부하고_외부에_디렉터리를_만들지_않는다() {
+        let td = TempDir::new("manifest_traversal");
+        let proj = td.path().join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let run_dir = td.path().join("run-1-0");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let manifest = BackupManifest {
+            cwd: proj.to_string_lossy().to_string(),
+            entries: BTreeMap::from([
+                ("../escape/new.txt".to_string(), "created".to_string()),
+                ("../escape2/a.txt".to_string(), "original".to_string()),
+            ]),
+        };
+        let report = restore_from_manifest(&run_dir, &manifest);
+        assert!(!report.errors.is_empty());
+        assert!(report.removed.is_empty());
+        assert!(report.restored.is_empty());
+        assert!(!td.path().join("escape").exists());
+        assert!(!td.path().join("escape2").exists());
     }
 
     #[test]
