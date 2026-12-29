@@ -47,6 +47,8 @@ HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF 
 
 공용 `fs_atomic::read_text_limited`는 상한+1바이트만 읽어 metadata 검사 후 읽기(TOCTOU)나 크기 검사 전 전체 읽기로 인한 OOM을 막습니다. RAG 인덱싱·`rag_context_for_file`(2MB), 호출 그래프/repo map 파싱(500KB), 컨텍스트 수집(2MB/1.2MB), ReAct `read_file`(8MB), `lum-mcp-server` `read_file`/`read_file_lines`(8MB), 음성 전사/Whisper 출력 파일(1MB)에 적용됩니다.
 
+AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credentials*`, 키 파일 등)을 `path_guard::is_sensitive_file`로 제외하며, 디렉토리 스캔은 최대 5000개 항목·깊이 32로 제한합니다.
+
 ### 2.2 AI 실행 게이트
 
 - **Plan 모드**: 읽기/분석만 허용. 쓰기 도구와 `shell` 실행은 승인 후 Act 모드에서만 가능.
@@ -234,6 +236,7 @@ npm run audit:rust
 
 주요 가드:
 - `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크/민감 파일 쓰기·삭제 차단
+- `commands::context::tests` — `read_path_for_context` 민감 파일 제외 및 프로젝트 밖 symlink 차단
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단
 - `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 공용 HTTPS 리다이렉트 정책(HTTP/메타데이터 차단) + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + AI 스트림 누적 상한(`account_stream_bytes`) + 다운로드 길이 불일치 검증
 - `models::tests` — HF 파일 경로 traversal 거부 + HF HTTP 코드 분류

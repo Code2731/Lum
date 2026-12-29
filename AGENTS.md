@@ -269,7 +269,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 207 — ReAct list_dir 관찰 상한**:
   - `list_dir_tool`을 `format_dir_entries`로 분리 — 최대 2000개 항목·256KB 수집 후 정렬, 초과 시 생략 표시, 최종 결과 `truncate`(4000자).
   - 회귀 가드 1건 추가(항목 수/바이트 상한).
-- **검증 기준**: `cargo test --no-default-features` 519 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 208 — 컨텍스트 민감 파일 제외·디렉토리 스캔 상한**:
+  - `context.rs` `append_file`이 `path_guard::is_sensitive_file`로 `.env`/`credentials*`/키 파일을 AI 컨텍스트에서 제외.
+  - `append_dir` 스캔을 최대 5000개 항목·깊이 32로 제한, 초과 시 생략 표시.
+  - 회귀 가드 1건 추가(민감 파일 제외 — 디렉토리/직접 파일 경로).
+- **검증 기준**: `cargo test --no-default-features` 520 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

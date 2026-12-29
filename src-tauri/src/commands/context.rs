@@ -51,6 +51,10 @@ const TEXT_EXTS: &[&str] = &[
     "dockerfile",
 ];
 
+/// 디렉토리 스캔 상한 — 거대한 트리/무한 순환에서 메모리·시간 소진 방지.
+const MAX_CONTEXT_DIR_ENTRIES: usize = 5000;
+const MAX_CONTEXT_DIR_DEPTH: usize = 32;
+
 /// 파일 하나를 buf에 추가
 fn append_file(path: &Path, buf: &mut String, total: &mut usize) {
     if *total >= MAX_CTX_CHARS {
@@ -61,6 +65,12 @@ fn append_file(path: &Path, buf: &mut String, total: &mut usize) {
         .unwrap_or(false)
     {
         return;
+    }
+    // .env·credentials·키 파일 같은 민감 파일은 AI 컨텍스트(클라우드 전송 포함)에서 제외.
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        if crate::path_guard::is_sensitive_file(name) {
+            return;
+        }
     }
     let ext = path
         .extension()
@@ -95,7 +105,11 @@ fn append_file(path: &Path, buf: &mut String, total: &mut usize) {
 
 /// 디렉토리를 재귀 탐색하며 buf에 추가
 fn append_dir(dir: &Path, buf: &mut String, total: &mut usize) {
-    if *total >= MAX_CTX_CHARS {
+    append_dir_inner(dir, buf, total, 0);
+}
+
+fn append_dir_inner(dir: &Path, buf: &mut String, total: &mut usize, depth: usize) {
+    if *total >= MAX_CTX_CHARS || depth > MAX_CONTEXT_DIR_DEPTH {
         return;
     }
     if std::fs::symlink_metadata(dir)
@@ -111,7 +125,7 @@ fn append_dir(dir: &Path, buf: &mut String, total: &mut usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut entries: Vec<_> = entries
+    let visible: Vec<_> = entries
         .flatten()
         .filter(|e| {
             !e.file_name()
@@ -120,6 +134,8 @@ fn append_dir(dir: &Path, buf: &mut String, total: &mut usize) {
                 .unwrap_or(false)
         })
         .collect();
+    let truncated = visible.len() > MAX_CONTEXT_DIR_ENTRIES;
+    let mut entries: Vec<_> = visible.into_iter().take(MAX_CONTEXT_DIR_ENTRIES).collect();
     entries.sort_by_key(|e| (e.path().is_dir(), e.file_name()));
     for entry in entries {
         if *total >= MAX_CTX_CHARS {
@@ -127,10 +143,15 @@ fn append_dir(dir: &Path, buf: &mut String, total: &mut usize) {
         }
         let p = entry.path();
         if p.is_dir() {
-            append_dir(&p, buf, total);
+            append_dir_inner(&p, buf, total, depth + 1);
         } else {
             append_file(&p, buf, total);
         }
+    }
+    if truncated && *total < MAX_CTX_CHARS {
+        let notice = "\n... (디렉토리 항목 상한으로 일부 생략)\n";
+        buf.push_str(notice);
+        *total += notice.len();
     }
 }
 
@@ -447,6 +468,40 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.path);
         }
+    }
+
+    #[test]
+    fn read_path_for_context_는_민감_파일을_컨텍스트에서_제외한다() {
+        use super::read_path_for_context;
+        let root = std::env::temp_dir().join(format!(
+            "lum_context_sensitive_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("visible.rs"), "fn visible() {}").unwrap();
+        std::fs::write(root.join("credentials.json"), "{\"token\":\"leaked\"}").unwrap();
+        std::fs::write(root.join(".env"), "SECRET=leaked").unwrap();
+
+        let dir_out = read_path_for_context(
+            root.to_string_lossy().to_string(),
+            Some(root.to_string_lossy().to_string()),
+        )
+        .unwrap();
+        assert!(dir_out.contains("fn visible()"), "{dir_out}");
+        assert!(!dir_out.contains("leaked"), "{dir_out}");
+
+        let file_out = read_path_for_context(
+            root.join(".env").to_string_lossy().to_string(),
+            Some(root.to_string_lossy().to_string()),
+        )
+        .unwrap();
+        assert!(!file_out.contains("SECRET=leaked"), "{file_out}");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]
