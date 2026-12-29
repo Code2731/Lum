@@ -92,6 +92,18 @@ pub fn temp_sibling_path(path: &Path, tag: &str) -> PathBuf {
     path.with_file_name(format!(".{name}.{tag}-{}-{seq}", std::process::id()))
 }
 
+/// 동기 버전: 기존 파일/심볼릭 링크를 덮어쓰지 않는 새 파일 생성(Unix 0600).
+pub fn create_private_new_file_sync(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 /// 기존 파일/심볼릭 링크를 덮어쓰지 않는 새 임시 파일을 만든다(Unix 0600).
 pub async fn create_private_new_file(path: &Path) -> std::io::Result<tokio::fs::File> {
     let mut options = tokio::fs::OpenOptions::new();

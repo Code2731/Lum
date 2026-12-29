@@ -128,6 +128,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 - 각 ReAct run은 `~/.lum_react_backup/`에 쓰기 직전 원본을 백업합니다.
 - `manifest.json`으로 앱 재시작 후에도 최근 run을 복원(`react_agent_undo`).
 - manifest 복원은 `cwd`를 canonicalize한 뒤 각 entry를 `safe_relative_target_within`으로 먼저 검증하고(디렉터리 생성·삭제·복사 전), 백업 원본 경로에도 같은 검증을 적용해 `../`/절대경로/심볼릭 링크로 작업공간 밖에 디렉터리·파일을 만들지 못하게 합니다.
+- `write_file`의 신규 파일(`overwrite=false`)은 `create_private_new_file_sync`(`create_new` + Unix 0600)로 생성한 뒤 `write_all`·`sync_all`하고, 성공 후 백업 manifest에 `Created`를 기록합니다(실패 시 생성 파일 삭제). `overwrite=true`는 백업 후 `atomic_write_preserve_permissions`로 교체합니다.
 - 변경 파일은 `Low/Medium/High` 위험도로 분류되어 사후 일괄 표시됩니다.
 - 고위험: 빌드/설정 매니페스트, `.env*`, `scripts/`, CI 디렉터리. 저위험: 테스트 파일. 그 외 Medium.
 

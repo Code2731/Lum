@@ -305,6 +305,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `redact_secrets`: `github_pat_`/`glpat-`/`npm_`/`pypi-`/Stripe `sk_live_`·`sk_test_`·`rk_live_`·`rk_test_`/DigitalOcean/`xoxe-` 접두사, JWT(`eyJ...`), `Basic <base64>` 마스킹 추가.
   - "basic authentication" 같은 일반 문장 오탐 방지 가드 포함.
   - 회귀 가드 1건 추가.
+- **Phase 217 — ReAct write_file 신규 파일 create_new·fsync 정리**:
+  - `fs_atomic::create_private_new_file_sync` 추가(`create_new` + Unix 0600).
+  - `write_file`(`overwrite=false`)는 `create_new` 생성 후 `write_all`→`sync_all`, 성공 후 `record_created_file`로 `Created` 백업 기록(실패 시 생성 파일 삭제).
+  - `overwrite=true`는 기존 백업→원자 교체 경로 유지.
 - **검증 기준**: `cargo test --no-default-features` 528 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands

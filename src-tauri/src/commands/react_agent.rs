@@ -3401,6 +3401,25 @@ fn prepare_react_backup(mode: ReactMode, cwd: &str) {
 
 /// 쓰기 도구가 abs_path에 변경을 가하기 직전 호출.
 /// 활성 백업이 없으면 noop. 같은 파일 두 번째부턴 백업 안 함 (첫 원본만 보존).
+/// 새로 생성된 파일을 백업 manifest에 Created로 기록한다(파일 복사 없음).
+fn record_created_file(abs_path: &Path) -> std::result::Result<(), String> {
+    let mut guard = backup_guard();
+    let Some(backup) = guard.as_mut() else {
+        return Ok(());
+    };
+    abs_path
+        .strip_prefix(&backup.cwd)
+        .map_err(|_| format!("경로 계산 오류: {}", abs_path.display()))?;
+    backup
+        .entries
+        .insert(abs_path.to_path_buf(), BackupEntry::Created);
+    if let Err(e) = write_backup_manifest(backup) {
+        backup.entries.remove(abs_path);
+        return Err(e);
+    }
+    Ok(())
+}
+
 fn track_pre_write(abs_path: &Path) -> std::result::Result<(), String> {
     let mut guard = backup_guard();
     let Some(backup) = guard.as_mut() else {
@@ -3694,11 +3713,39 @@ fn write_file_tool(args: &serde_json::Value, cwd: &str) -> String {
         Err(e) => return format!("오류: {e}"),
     };
 
-    if abs.exists() && !overwrite {
-        return format!(
-            "오류: 파일이 이미 존재합니다 ({}). 덮어쓰려면 overwrite=true 또는 apply_patch 사용",
-            abs.display()
-        );
+    if !overwrite {
+        if abs.exists() {
+            return format!(
+                "오류: 파일이 이미 존재합니다 ({}). 덮어쓰려면 overwrite=true 또는 apply_patch 사용",
+                abs.display()
+            );
+        }
+        // exists() 검사 후 rename으로 덮어쓰는 대신 create_new로 경쟁까지 차단한다.
+        let mut file = match crate::fs_atomic::create_private_new_file_sync(&abs) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return format!(
+                    "오류: 파일이 이미 존재합니다 ({}). 덮어쓰려면 overwrite=true 또는 apply_patch 사용",
+                    abs.display()
+                );
+            }
+            Err(e) => return format!("쓰기 실패: {e}"),
+        };
+        use std::io::Write;
+        if let Err(e) = file
+            .write_all(content.as_bytes())
+            .and_then(|_| file.sync_all())
+        {
+            drop(file);
+            let _ = std::fs::remove_file(&abs);
+            return format!("쓰기 실패: {e}");
+        }
+        drop(file);
+        if let Err(e) = record_created_file(&abs) {
+            let _ = std::fs::remove_file(&abs);
+            return format!("백업 준비 실패: {e}");
+        }
+        return format!("쓰기 성공: {} ({} bytes)", abs.display(), content.len());
     }
 
     if let Err(e) = track_pre_write(&abs) {
