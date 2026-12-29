@@ -277,7 +277,12 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `chmod` 구조적 분석: 재귀 `chmod` 치명적 대상은 Blocked, `0777`/`666`/`a+rwx`/`o+w` 등 월드 쓰기 권한은 Dangerous.
   - 디스크 파괴 도구(`wipefs`/`blkdiscard`/`sgdisk`/`sfdisk`/`parted`/`fdisk`/`mkswap`/`shred`) 블록 디바이스 대상은 Blocked, 일반 파괴 사용은 Dangerous(`fdisk -l`/`parted --list`는 Safe).
   - 회귀 가드 2건 추가.
-- **검증 기준**: `cargo test --no-default-features` 522 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 210 — 모델 다운로드 디렉토리 symlink 경계**:
+  - `path_guard::prepare_child_dir` — 모델 루트 생성/canonicalize, 자식 폴더 symlink·비디렉터리 거부, 루트 하위 재확인.
+  - `path_guard::safe_relative_target_within` — HF 파일 경로의 기존 구성요소에 symlink가 있으면 거부.
+  - `models.rs`/`mistral_setup.rs` 다운로드 경로에 적용(다운로드 전 폴더 symlink 탈출 차단).
+  - 회귀 가드 2건 추가(자식 디렉터리 생성/파일 거부, Unix symlink 탈출 거부).
+- **검증 기준**: `cargo test --no-default-features` 523 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

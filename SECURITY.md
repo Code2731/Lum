@@ -43,7 +43,7 @@ AI 에이전트(ReAct)의 쓰기 도구는 `validate_safe_path`를 단일 게이
 
 RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일을 제외하고 파일당 2MB 상한을 둡니다.
 
-HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF API가 반환한 파일 경로를 쓰기 전에 `path_guard::safe_relative_join`으로 검증해 `..`/절대경로/백슬래시/드라이브·ADS 경로가 모델 디렉터리 밖을 쓰지 못하게 합니다.
+HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF API가 반환한 파일 경로를 쓰기 전에 검증해 `..`/절대경로/백슬래시/드라이브·ADS 경로가 모델 디렉터리 밖을 쓰지 못하게 합니다. `path_guard::prepare_child_dir`는 모델 폴더가 심볼릭 링크면 거부하고 canonicalize 결과가 모델 루트 하위인지 재확인하며, `safe_relative_target_within`은 기존 하위 구성요소의 심볼릭 링크를 거부합니다.
 
 공용 `fs_atomic::read_text_limited`는 상한+1바이트만 읽어 metadata 검사 후 읽기(TOCTOU)나 크기 검사 전 전체 읽기로 인한 OOM을 막습니다. RAG 인덱싱·`rag_context_for_file`(2MB), 호출 그래프/repo map 파싱(500KB), 컨텍스트 수집(2MB/1.2MB), ReAct `read_file`(8MB), `lum-mcp-server` `read_file`/`read_file_lines`(8MB), 음성 전사/Whisper 출력 파일(1MB)에 적용됩니다.
 
@@ -238,6 +238,7 @@ npm run audit:rust
 
 주요 가드:
 - `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크/민감 파일 쓰기·삭제 차단
+- `path_guard::tests` — 안전한 자식 디렉터리 준비/상대 경로 검증, symlink 탈출 거부(Unix)
 - `commands::context::tests` — `read_path_for_context` 민감 파일 제외 및 프로젝트 밖 symlink 차단
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단
 - `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 공용 HTTPS 리다이렉트 정책(HTTP/메타데이터 차단) + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + AI 스트림 누적 상한(`account_stream_bytes`) + 다운로드 길이 불일치 검증

@@ -35,11 +35,6 @@ pub fn model_root_dir() -> std::path::PathBuf {
         .unwrap_or_else(|| crate::platform::home_dir().join(".lum_mistral_models"))
 }
 
-/// 모델 로컬 캐시 경로 — `<model_root>/<safe>`
-fn model_local_path(repo_id: &str) -> std::result::Result<std::path::PathBuf, String> {
-    Ok(model_root_dir().join(safe_model_dirname(repo_id)?))
-}
-
 /// BF16 모델 필수 파일 모두 있으면 true.
 /// config.json 필수 + tokenizer.json or tokenizer_config.json 중 하나 + 임의 .safetensors 파일.
 fn model_present(path: &std::path::Path) -> bool {
@@ -266,7 +261,9 @@ async fn ensure_model_local(
         return Ok(p.to_path_buf());
     }
 
-    let local = model_local_path(repo_id_or_path).map_err(LumError::Security)?;
+    let safe_name = safe_model_dirname(repo_id_or_path).map_err(LumError::Security)?;
+    let local = crate::path_guard::prepare_child_dir(&model_root_dir(), &safe_name)
+        .map_err(LumError::Security)?;
     let cached = match gguf_filename {
         Some(f) => gguf_file_present(&local, f),
         None => model_present(&local),
@@ -289,15 +286,14 @@ async fn ensure_model_local(
             local.display()
         ),
     );
-    std::fs::create_dir_all(&local).map_err(|e| LumError::Io(e.to_string()))?;
     let cfg = load_config().unwrap_or_default();
     let token = cfg.hf_token.clone();
     let token_ref = token.as_deref();
 
     if let Some(filename) = gguf_filename {
         // HF 응답/사용자 입력 파일명이 `../../` 면 모델 루트 밖에 쓰게 된다.
-        let dest =
-            crate::path_guard::safe_relative_join(&local, filename).map_err(LumError::Security)?;
+        let dest = crate::path_guard::safe_relative_target_within(&local, filename)
+            .map_err(LumError::Security)?;
         hf_download_file(app, repo_id_or_path, filename, &dest, token_ref, cancel).await?;
     } else {
         let _ = app.emit("mistral_rs_log", "📋 파일 목록 조회 중...");
@@ -307,8 +303,8 @@ async fn ensure_model_local(
             format!("📋 파일 {}개 다운로드 시작", files.len()),
         );
         for file in &files {
-            let dest =
-                crate::path_guard::safe_relative_join(&local, file).map_err(LumError::Security)?;
+            let dest = crate::path_guard::safe_relative_target_within(&local, file)
+                .map_err(LumError::Security)?;
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| LumError::Io(e.to_string()))?;
             }

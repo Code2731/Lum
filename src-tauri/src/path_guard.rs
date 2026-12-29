@@ -137,6 +137,70 @@ pub fn safe_relative_join(base: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(base.join(rel_path))
 }
 
+/// 모델 루트 아래에 자식 디렉터리를 준비한다.
+/// 기존 경로가 심볼릭 링크면 거부하고, canonicalize 결과가 루트 하위인지 재확인한다.
+pub fn prepare_child_dir(root: &Path, name: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(root)
+        .map_err(|e| format!("디렉터리 생성 실패 ({}): {e}", root.display()))?;
+    let canonical_root = std::fs::canonicalize(root)
+        .map_err(|e| format!("루트 경로 해석 실패 ({}): {e}", root.display()))?;
+    let dir = safe_join_child(&canonical_root, name)?;
+    match std::fs::symlink_metadata(&dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "심볼릭 링크 디렉터리는 사용할 수 없습니다: {}",
+                    dir.display()
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(format!("디렉터리가 아닙니다: {}", dir.display()));
+            }
+            let canonical_dir = std::fs::canonicalize(&dir)
+                .map_err(|e| format!("디렉터리 해석 실패 ({}): {e}", dir.display()))?;
+            ensure_within(&canonical_root, &canonical_dir)?;
+            if canonical_dir == canonical_root {
+                return Err(format!("루트 자신은 자식 디렉터리가 아닙니다: {name}"));
+            }
+            Ok(canonical_dir)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir(&dir)
+                .map_err(|e| format!("디렉터리 생성 실패 ({}): {e}", dir.display()))?;
+            let canonical_dir = std::fs::canonicalize(&dir)
+                .map_err(|e| format!("디렉터리 해석 실패 ({}): {e}", dir.display()))?;
+            ensure_within(&canonical_root, &canonical_dir)?;
+            Ok(canonical_dir)
+        }
+        Err(e) => Err(format!("경로 확인 실패 ({}): {e}", dir.display())),
+    }
+}
+
+/// `base_canonical` 하위 상대 경로에서 기존 구성요소에 심볼릭 링크가 있으면 거부한다.
+/// 아직 없는 구성요소는 통과하며, 최종 경로는 `safe_relative_join`으로 결합한다.
+pub fn safe_relative_target_within(base_canonical: &Path, rel: &str) -> Result<PathBuf, String> {
+    let target = safe_relative_join(base_canonical, rel)?;
+    let rel_path = Path::new(rel);
+    let mut cur = base_canonical.to_path_buf();
+    for comp in rel_path.components() {
+        if let Component::Normal(seg) = comp {
+            cur.push(seg);
+            match std::fs::symlink_metadata(&cur) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(format!(
+                        "심볼릭 링크 경로는 사용할 수 없습니다: {}",
+                        cur.display()
+                    ));
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("경로 확인 실패 ({}): {e}", cur.display())),
+            }
+        }
+    }
+    Ok(target)
+}
+
 /// canonical target이 canonical base 하위인지 검사.
 pub fn ensure_within(base_canonical: &Path, target_canonical: &Path) -> Result<(), String> {
     if target_canonical.starts_with(base_canonical) {
@@ -222,6 +286,36 @@ mod tests {
         assert!(safe_relative_join(base, "/etc/passwd").is_err());
         assert!(safe_relative_join(base, "a\\b").is_err());
         assert!(safe_relative_join(base, "a/b.txt").is_ok());
+    }
+
+    #[test]
+    fn prepare_child_dir_는_디렉터리를_생성하고_파일을_거부한다() {
+        let dir = temp_dir("prepare_child");
+        let child = prepare_child_dir(&dir, "org--repo").unwrap();
+        assert!(child.is_dir());
+        assert_eq!(child, std::fs::canonicalize(dir.join("org--repo")).unwrap());
+        std::fs::write(dir.join("not_a_dir"), "x").unwrap();
+        assert!(prepare_child_dir(&dir, "not_a_dir").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prepare_child_dir와_safe_relative_target은_symlink_탈출을_거부한다() {
+        let root = temp_dir("symlink_root");
+        let outside = temp_dir("symlink_out");
+        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        assert!(prepare_child_dir(&root, "linked").is_err());
+
+        let repo = root.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        std::os::unix::fs::symlink(&outside, repo.join("sub")).unwrap();
+        let base = std::fs::canonicalize(&repo).unwrap();
+        assert!(safe_relative_target_within(&base, "sub/file.bin").is_err());
+        assert!(safe_relative_target_within(&base, "new/file.bin").is_ok());
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

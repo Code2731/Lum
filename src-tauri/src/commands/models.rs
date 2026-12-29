@@ -42,7 +42,7 @@ struct HfFileEntry {
 
 /// HF API가 반환한 파일 경로를 모델 디렉터리 안전 경로로 변환한다.
 fn model_file_destination(out_dir: &std::path::Path, rel_path: &str) -> Result<PathBuf> {
-    crate::path_guard::safe_relative_join(out_dir, rel_path).map_err(LumError::Security)
+    crate::path_guard::safe_relative_target_within(out_dir, rel_path).map_err(LumError::Security)
 }
 
 fn models_dir() -> Result<PathBuf> {
@@ -270,11 +270,10 @@ pub async fn download_model(
         .map_err(|e| LumError::Network(e.to_string()))?;
 
     // repo_id에 `..`/절대경로/백슬래시가 섞이면 모델 루트 밖에 파일을 쓰게 된다.
+    // 기존 모델 폴더가 심볼릭 링크여도 모델 루트 밖 쓰기를 차단한다.
     let folder_name = crate::path_guard::repo_folder_name(&repo_id).map_err(LumError::Security)?;
-    let out_dir = models_dir()?.join(&folder_name);
-    tokio::fs::create_dir_all(&out_dir)
-        .await
-        .map_err(|e| LumError::Io(e.to_string()))?;
+    let out_dir = crate::path_guard::prepare_child_dir(&models_dir()?, &folder_name)
+        .map_err(LumError::Security)?;
 
     let api_url = format!("https://huggingface.co/api/models/{}/tree/{}", repo_id, rev);
     let mut req = api_client.get(&api_url);
