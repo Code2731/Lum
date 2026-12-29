@@ -16,7 +16,7 @@
 //! 첫 단계(82a)에선 read_file / list_directory 두 개만. 도구 확장은 82b.
 
 use serde_json::{json, Value};
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use tauri_app_lib::commands::{edit_apply, repo_map, test_runner};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -24,6 +24,11 @@ const SERVER_NAME: &str = "lum-mcp-server";
 const SERVER_VERSION: &str = "0.1.0";
 /// read_file 계열 응답 상한 — 무제한 파일을 메모리에 올리지 않는다.
 const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
+/// stdin 요청 한 줄 상한 — 무제한 JSON-RPC 라인으로 인한 메모리 소진 방지.
+const MAX_REQUEST_LINE_BYTES: usize = 16 * 1024 * 1024;
+/// list_directory 응답 항목 수/바이트 상한.
+const MAX_LIST_ENTRIES: usize = 2000;
+const MAX_LIST_OUTPUT_BYTES: usize = 512 * 1024;
 
 /// JSON-RPC 표준 에러 코드.
 const PARSE_ERROR: i32 = -32700;
@@ -46,17 +51,31 @@ fn shared_runtime() -> &'static tokio::runtime::Runtime {
 fn main() {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
+    let mut reader = std::io::BufReader::new(stdin.lock());
 
-    for line in stdin.lock().lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => break, // EOF
-        };
-        if line.trim().is_empty() {
+    loop {
+        let mut line = String::new();
+        match tauri_app_lib::mcp::read_line_capped(&mut reader, &mut line, MAX_REQUEST_LINE_BYTES) {
+            Ok(0) => break, // EOF
+            Ok(_) => {}
+            Err(e) => {
+                write_response(
+                    &mut stdout,
+                    &error_response(
+                        Value::Null,
+                        PARSE_ERROR,
+                        &format!("Request line error: {e}"),
+                    ),
+                );
+                break;
+            }
+        }
+        let line = line.trim();
+        if line.is_empty() {
             continue;
         }
 
-        let req: Value = match serde_json::from_str(&line) {
+        let req: Value = match serde_json::from_str(line) {
             Ok(v) => v,
             Err(e) => {
                 write_response(
@@ -346,22 +365,48 @@ fn tool_read_file(args: &Value) -> Result<Vec<Value>, String> {
     Ok(vec![json!({ "type": "text", "text": content })])
 }
 
+fn format_directory_entries<I>(entries: I) -> String
+where
+    I: IntoIterator<Item = (bool, String)>,
+{
+    let mut lines = Vec::new();
+    let mut total_bytes = 0usize;
+    let mut truncated = false;
+    for (is_dir, name) in entries {
+        if lines.len() >= MAX_LIST_ENTRIES {
+            truncated = true;
+            break;
+        }
+        let kind = if is_dir { "DIR " } else { "FILE" };
+        let line = format!("{kind} {name}");
+        if total_bytes.saturating_add(line.len() + 1) > MAX_LIST_OUTPUT_BYTES {
+            truncated = true;
+            break;
+        }
+        total_bytes += line.len() + 1;
+        lines.push(line);
+    }
+    lines.sort();
+    if truncated {
+        lines.push(format!(
+            "... (항목 {MAX_LIST_ENTRIES}개 또는 {MAX_LIST_OUTPUT_BYTES}바이트 상한으로 생략)"
+        ));
+    }
+    lines.join("\n")
+}
+
 fn tool_list_directory(args: &Value) -> Result<Vec<Value>, String> {
     let path = require_string_arg(args, "path")?;
     let safe = scoped_existing(&path)?;
     let entries =
         std::fs::read_dir(&safe).map_err(|e| format!("list_directory failed for '{path}': {e}"))?;
-    let mut lines = Vec::new();
-    for entry in entries.flatten() {
-        let kind = entry
-            .file_type()
-            .map(|t| if t.is_dir() { "DIR " } else { "FILE" })
-            .unwrap_or("?   ");
-        let name = entry.file_name().to_string_lossy().to_string();
-        lines.push(format!("{kind} {name}"));
-    }
-    lines.sort();
-    Ok(vec![json!({ "type": "text", "text": lines.join("\n") })])
+    let text = format_directory_entries(entries.flatten().map(|entry| {
+        (
+            entry.file_type().map(|t| t.is_dir()).unwrap_or(false),
+            entry.file_name().to_string_lossy().to_string(),
+        )
+    }));
+    Ok(vec![json!({ "type": "text", "text": text })])
 }
 
 fn tool_read_file_lines(args: &Value) -> Result<Vec<Value>, String> {
@@ -519,6 +564,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn format_directory_entries_는_항목_수와_바이트_상한을_지킨다() {
+        let many = (0..MAX_LIST_ENTRIES + 50).map(|i| (false, format!("item-{i:05}")));
+        let text = format_directory_entries(many);
+        assert!(text.contains("상한으로 생략"), "{text}");
+        assert!(text.contains("item-00000"));
+        assert!(!text.contains(&format!("item-{:05}", MAX_LIST_ENTRIES + 49)));
+        let line_count = text.lines().count();
+        assert!(line_count <= MAX_LIST_ENTRIES + 1, "{line_count}");
+
+        let long_names = (0..100).map(|i| (true, format!("{i:03}-{}", "x".repeat(10_000))));
+        let text = format_directory_entries(long_names);
+        assert!(text.contains("상한으로 생략"));
+        assert!(text.len() <= MAX_LIST_OUTPUT_BYTES + 256, "{}", text.len());
     }
 
     #[test]

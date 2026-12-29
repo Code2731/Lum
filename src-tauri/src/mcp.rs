@@ -360,7 +360,7 @@ fn match_response(line: &str, target_id: u64) -> Option<Result<Value, String>> {
 // ─── 서버 수명 관리 ───────────────────────────────────────────────────────────
 
 /// newline까지 읽되 `cap` 바이트를 넘으면 에러. 무제한 `read_line` 메모리 고갈 방지.
-fn read_line_capped<R: BufRead>(
+pub fn read_line_capped<R: BufRead>(
     reader: &mut R,
     out: &mut String,
     cap: usize,

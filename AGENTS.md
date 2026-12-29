@@ -259,7 +259,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `lora_forge.rs` — 학습 로그를 4KB/줄 상한(`next_line_bounded`, 절단 표시)으로 스트리밍, Python 런타임 감지 15초 타임아웃, `~/.lum_lora_runs.json` 로드 8MB 상한.
   - `hardware.rs` — nvidia-smi/wmic/powershell 감지 명령 256KB 상한, `xllm.rs` `ps` 출력 1MB 상한.
   - 회귀 가드 1건 추가(`lora_forge` 긴 줄 절단).
-- **검증 기준**: `cargo test --no-default-features` 517 + 18, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 205 — lum-mcp-server 입력 줄·디렉토리 목록 상한**:
+  - `mcp::read_line_capped` 공개화, `lum-mcp-server` stdin 요청 한 줄 16MB 상한(초과 시 JSON-RPC 파싱 오류 후 종료).
+  - `list_directory` 응답을 최대 2000개 항목·512KB로 제한(`format_directory_entries`, 초과 시 생략 표시).
+  - 회귀 가드 1건 추가(항목 수/바이트 상한).
+- **검증 기준**: `cargo test --no-default-features` 517 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

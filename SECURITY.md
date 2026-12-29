@@ -71,6 +71,7 @@ HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF 
 - 활성화된 서버의 도구만 시스템 프롬프트에 나열되고 호출됩니다.
 - MCP 서버 인자·SSH 인자는 셸 인젝션을 막기 위해 검증/인용됩니다.
 - MCP stdout 한 줄은 8MB, stderr 한 줄은 16KB 상한으로 읽고 stderr는 최근 20줄만 보관합니다. `~/.lum_mcp.json` 로드도 4MB 상한을 둡니다.
+- `lum-mcp-server` 바이너리는 stdin 요청 한 줄을 16MB 상한(`read_line_capped`)으로 읽고, `list_directory` 응답은 최대 2000개 항목·512KB로 제한합니다.
 
 ### 2.4 클라우드 전송 동의 + 시크릿 마스킹
 
@@ -236,6 +237,7 @@ npm run audit:rust
 - `models::tests` — HF 파일 경로 traversal 거부 + HF HTTP 코드 분류
 - `process_io::tests` — 상한 출력 수집(동기·비동기 양쪽 파이프 동시 drain, 초과분 폐기, 비동기 타임아웃 kill) 및 `mcp::tests` `read_line_capped` 경계/초과 거부
 - `lora_forge::tests` — `next_line_bounded` 긴 줄 절단/잘림 표시 경계
+- `mcp_server::tests` — `format_directory_entries` 항목 수/바이트 상한
 - `audio::tests` — 보이스 훅 안전 게이트/경로 경계 + Whisper 다운로드 리다이렉트/크기 상한 + 전사 파일 1MB 상한
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
