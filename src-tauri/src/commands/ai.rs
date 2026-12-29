@@ -1044,6 +1044,42 @@ mod tests {
     }
 
     #[test]
+    fn redact_secrets_확장_토큰_접두사와_jwt_basic() {
+        for (input, secret) in [
+            (
+                "token github_pat_11ABCDEFG0123456789_abcdef end",
+                "github_pat_11ABCDEFG0123456789_abcdef",
+            ),
+            (
+                "GITLAB=glpat-abcdefghijklmnopqrst",
+                "glpat-abcdefghijklmnopqrst",
+            ),
+            (
+                "npmrc npm_abcdefghijklmnopqrstuvwxyz",
+                "npm_abcdefghijklmnopqrstuvwxyz",
+            ),
+            ("pypi pypi-AgEIcHlwaS5vcmcCJD", "pypi-AgEIcHlwaS5vcmcCJD"),
+            ("stripe sk_live_abcd1234", "sk_live_abcd1234"),
+            (
+                "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop",
+                "eyJhbGciOiJIUzI1NiJ9",
+            ),
+        ] {
+            let out = redact_secrets(input);
+            assert!(out.contains("[REDACTED]"), "{input} -> {out}");
+            assert!(!out.contains(secret), "{input} -> {out}");
+        }
+
+        let basic = redact_secrets("Authorization: Basic dXNlcjpwYXNzd29yZA==");
+        assert!(basic.contains("[REDACTED]"), "{basic}");
+        assert!(!basic.contains("dXNlcjpwYXNzd29yZA=="), "{basic}");
+        assert_eq!(
+            redact_secrets("basic authentication guide"),
+            "basic authentication guide"
+        );
+    }
+
+    #[test]
     fn redact_secrets_일반_코드는_보존() {
         let code = "fn main() { println!(\"hello\"); }";
         assert_eq!(redact_secrets(code), code);
@@ -1494,27 +1530,95 @@ fn redact_bearer_tokens(input: &str) -> String {
     out
 }
 
-/// 알려진 시크릿 접두사(OpenAI/GitHub/Slack/Google/AWS/HF) 토큰 여부.
+fn is_jwt_like(token: &str) -> bool {
+    let s = token.trim_matches(|c: char| matches!(c, '"' | '\'' | '`'));
+    s.len() >= 20
+        && s.starts_with("eyJ")
+        && s.matches('.').count() >= 2
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// `Basic <base64>` 인증 헤더 토큰 여부(일반 문장 "basic authentication" 오탐 방지).
+fn is_basic_auth_token(token: &str) -> bool {
+    token.len() >= 12
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+        && (token.contains('=')
+            || token.chars().any(|c| c.is_ascii_digit())
+            || (token.chars().any(|c| c.is_ascii_uppercase())
+                && token.chars().any(|c| c.is_ascii_lowercase())))
+}
+
+fn redact_basic_auth_tokens(input: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("basic ") {
+        let start = cursor + rel;
+        out.push_str(&input[cursor..start]);
+        out.push_str(&input[start..start + "basic ".len()]);
+        let after = start + "basic ".len();
+        let end = input[after..]
+            .find(|c: char| c.is_whitespace())
+            .map(|e| after + e)
+            .unwrap_or(input.len());
+        if is_basic_auth_token(&input[after..end]) {
+            out.push_str("[REDACTED]");
+        } else {
+            out.push_str(&input[after..end]);
+        }
+        cursor = end;
+    }
+    out.push_str(&input[cursor..]);
+    out
+}
+
+/// 알려진 시크릿 접두사(OpenAI/GitHub/GitLab/Slack/Google/AWS/HF/npm/PyPI/Stripe) 또는 JWT 여부.
 /// `OPENAI_KEY=sk-...` / `token: ghp_...`처럼 대입/콜론 뒤에 오는 형태도 잡는다.
 fn looks_like_secret(token: &str) -> bool {
     const PREFIXES: &[&str] = &[
-        "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "xoxb-", "xoxp-", "xoxa-", "xoxs-", "AIza",
-        "AKIA", "ASIA", "hf_",
+        "sk-",
+        "sk_live_",
+        "sk_test_",
+        "rk_live_",
+        "rk_test_",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+        "xoxb-",
+        "xoxp-",
+        "xoxa-",
+        "xoxs-",
+        "xoxe-",
+        "AIza",
+        "AKIA",
+        "ASIA",
+        "hf_",
+        "npm_",
+        "pypi-",
+        "dop_v1_",
+        "doo_v1_",
     ];
-    let has_prefix = |s: &str| {
+    let looks_like = |s: &str| {
         let s = s.trim_matches(|c: char| matches!(c, '"' | '\'' | '`'));
-        PREFIXES.iter().any(|p| s.starts_with(p))
+        PREFIXES.iter().any(|p| s.starts_with(p)) || is_jwt_like(s)
     };
-    if has_prefix(token) {
+    if looks_like(token) {
         return true;
     }
     if let Some((_, value)) = token.split_once('=') {
-        if has_prefix(value) {
+        if looks_like(value) {
             return true;
         }
     }
     if let Some((_, value)) = token.split_once(':') {
-        if has_prefix(value) {
+        if looks_like(value) {
             return true;
         }
     }
@@ -1526,8 +1630,9 @@ fn looks_like_secret(token: &str) -> bool {
 pub(crate) fn redact_secrets(input: &str) -> String {
     let pem = redact_pem_blocks(input);
     let bearer = redact_bearer_tokens(&pem);
-    let mut out = String::with_capacity(bearer.len());
-    for piece in bearer.split_inclusive(|c: char| c.is_whitespace()) {
+    let basic = redact_basic_auth_tokens(&bearer);
+    let mut out = String::with_capacity(basic.len());
+    for piece in basic.split_inclusive(|c: char| c.is_whitespace()) {
         let token = piece.trim_end();
         let suffix = &piece[token.len()..];
         let bare =

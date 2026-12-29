@@ -301,7 +301,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 215 — 프로덕션 CSP 최소화**:
   - 프로덕션 `script-src`에서 `'wasm-unsafe-eval'` 제거(`'self'`만 허용), `frame-src`를 `'none'`으로 전면 차단.
   - `securityConfig.test.ts` 회귀 가드 2건 추가, Vitest 2,198건·lint·build·bundle 통과.
-- **검증 기준**: `cargo test --no-default-features` 527 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 216 — 클라우드 전송 시크릿 마스킹 패턴 확장**:
+  - `redact_secrets`: `github_pat_`/`glpat-`/`npm_`/`pypi-`/Stripe `sk_live_`·`sk_test_`·`rk_live_`·`rk_test_`/DigitalOcean/`xoxe-` 접두사, JWT(`eyJ...`), `Basic <base64>` 마스킹 추가.
+  - "basic authentication" 같은 일반 문장 오탐 방지 가드 포함.
+  - 회귀 가드 1건 추가.
+- **검증 기준**: `cargo test --no-default-features` 528 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

@@ -82,9 +82,10 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 
 - `cloud_consent`는 **opt-in, 기본 false**입니다. false면 Gemini 호출을 거부합니다 (`src-tauri/src/commands/config.rs`).
 - Gemini 전송 전 `redact_secrets`가 다음을 마스킹합니다 (`src-tauri/src/commands/ai.rs`):
-  - API 키 형태(`sk-...` 등)
+  - API 키 형태(`sk-`/`sk_live_`/`sk_test_`/`rk_live_`/`rk_test_`, `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`/`github_pat_`, `glpat-`, Slack `xox*`, Google `AIza`, AWS `AKIA`/`ASIA`, HF `hf_`, npm `npm_`, PyPI `pypi-`, DigitalOcean `dop_v1_`/`doo_v1_` 등)
+  - JWT(`eyJ...` 3-part base64url)
   - PEM 블록(`-----BEGIN ... PRIVATE KEY-----`)
-  - `Authorization: Bearer ...`
+  - `Authorization: Bearer ...` / `Basic <base64>` (일반 문장 "basic authentication"은 보존)
 - Healing 데이터셋 저장/내보내기/외부 분석 전에도 동일한 스크러빙을 적용합니다.
 - AI 라우팅은 Privacy Ledger(`ai_route_event`)로 백엔드별 호출을 가시화합니다.
 
@@ -250,7 +251,7 @@ npm run audit:rust
 - `lora_forge::tests` — `next_line_bounded` 긴 줄 절단/잘림 표시 경계
 - `mcp_server::tests` — `format_directory_entries` 항목 수/바이트 상한
 - `audio::tests` — 보이스 훅 안전 게이트/경로 경계 + Whisper 다운로드 리다이렉트/크기 상한 + 전사 파일 1MB 상한
-- `redact_secrets_*` — API 키/PEM/Bearer 마스킹
+- `redact_secrets_*` — API 키/PEM/Bearer/Basic/JWT 마스킹(확장 토큰 접두사 포함) 및 일반 코드 보존
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
 - `save_config_*` — 원자 저장/백업 복구, `load_config` 상한 초과 파일 기본값 폴백
 - `fs_atomic::tests` — 원자 쓰기 잔여물 없음, Unix 0700/0600 권한, 상한 텍스트 읽기(`read_text_limited`) 크기/UTF-8 검증, 다운로드 임시 파일 고유명/`create_new`/0600 검증
