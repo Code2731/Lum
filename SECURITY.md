@@ -62,6 +62,7 @@ HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF 
   - 보이스 훅 명령·스크립트·`whisper-cli` 실행은 stdout/stderr를 각각 1MB 상한으로 스트리밍 수집(`process_io::output_capped_tokio`)하고, 타임아웃 시 `start_kill` + `kill_on_drop`으로 자식 프로세스를 정리합니다.
 - **테스트 명령 안전 게이트**: `test_runner`의 자동 감지(`package.json` `scripts.test`)와 사용자 지정 `run_tests` 명령도 같은 `sandbox::verify_command_safety`를 통과해야 합니다. 악성 `"test"` 스크립트(`rm -rf /`, `curl ... | bash` 등)는 자동 감지에서 제외되고, 지정 명령이 차단 등급이면 `Security` 오류로 실행을 거부합니다.
   - 테스트 출력은 stdout/stderr 각각 1MB 스트리밍 상한으로 버퍼링한 뒤 tail 8KB만 반환해 대용량 출력으로 인한 메모리 소진을 방지합니다.
+- ReAct `list_dir` 관찰은 최대 2000개 항목·256KB만 수집한 뒤 4000자로 truncate해 거대한 디렉토리에서 메모리/LLM 컨텍스트가 폭증하지 않게 합니다.
 - 모든 도구 실행은 사용자 승인 흐름을 전제로 하며, 실행 전 취소 플래그를 확인합니다.
 
 ### 2.3 MCP 최소 권한
@@ -244,7 +245,7 @@ npm run audit:rust
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
 - `save_config_*` — 원자 저장/백업 복구, `load_config` 상한 초과 파일 기본값 폴백
 - `fs_atomic::tests` — 원자 쓰기 잔여물 없음, Unix 0700/0600 권한, 상한 텍스트 읽기(`read_text_limited`) 크기/UTF-8 검증
-- `react_agent_undo_*` — 백업/복원 정합성
+- `react_agent_undo_*` — 백업/복원 정합성, `format_dir_entries` 목록 항목/바이트 상한
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb 등)
 - `audio::tests` — 보이스 훅 env 명령 안전 게이트 및 스크립트 경로 경계(외부/하위/심볼릭 링크) + Whisper 다운로드 HTTPS 리다이렉트/크기 상한
 - `test_runner::tests` — 악성 `scripts.test` 자동 감지 제외, 위험한 사용자 지정 테스트 명령 거부

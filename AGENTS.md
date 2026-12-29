@@ -266,7 +266,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 206 — 로컬 JSON 저장소 로드 상한**:
   - `read_text_limited` 적용: config/MCP/SSH/scripts 4MB, session/workspace/skills/LoRA runs 8MB, history 32MB, memory/healing dataset 64MB, squad/ReAct manifest/`package.json` 1MB.
   - 회귀 가드 1건 추가(`load_config` 상한 초과 파일 기본값 폴백).
-- **검증 기준**: `cargo test --no-default-features` 518 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 207 — ReAct list_dir 관찰 상한**:
+  - `list_dir_tool`을 `format_dir_entries`로 분리 — 최대 2000개 항목·256KB 수집 후 정렬, 초과 시 생략 표시, 최종 결과 `truncate`(4000자).
+  - 회귀 가드 1건 추가(항목 수/바이트 상한).
+- **검증 기준**: `cargo test --no-default-features` 519 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

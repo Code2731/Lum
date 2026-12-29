@@ -2784,6 +2784,37 @@ fn read_file_tool(path: &str, cwd: &str) -> String {
     }
 }
 
+/// `list_dir` 관찰 상한 — 거대한 디렉토리에서 메모리/LLM 컨텍스트 폭증 방지.
+const MAX_LIST_DIR_ENTRIES: usize = 2000;
+const MAX_LIST_DIR_OUTPUT_BYTES: usize = 256 * 1024;
+
+fn format_dir_entries<I>(entries: I) -> String
+where
+    I: IntoIterator<Item = (bool, String)>,
+{
+    let mut lines = Vec::new();
+    let mut total_bytes = 0usize;
+    let mut truncated = false;
+    for (is_dir, name) in entries {
+        if lines.len() >= MAX_LIST_DIR_ENTRIES {
+            truncated = true;
+            break;
+        }
+        let line = if is_dir { format!("{name}/") } else { name };
+        if total_bytes.saturating_add(line.len() + 1) > MAX_LIST_DIR_OUTPUT_BYTES {
+            truncated = true;
+            break;
+        }
+        total_bytes += line.len() + 1;
+        lines.push(line);
+    }
+    lines.sort();
+    if truncated {
+        lines.push("... (목록 상한으로 생략)".to_string());
+    }
+    lines.join("\n")
+}
+
 fn list_dir_tool(path: &str, cwd: &str) -> String {
     let resolved = resolve_path(path, cwd);
     let safe = match crate::path_guard::validate_existing_within(&resolved, Path::new(cwd)) {
@@ -2792,20 +2823,13 @@ fn list_dir_tool(path: &str, cwd: &str) -> String {
     };
     match std::fs::read_dir(&safe) {
         Ok(entries) => {
-            let mut lines: Vec<String> = entries
-                .flatten()
-                .map(|e| {
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    let is_dir = e.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
-                    if is_dir {
-                        format!("{name}/")
-                    } else {
-                        name
-                    }
-                })
-                .collect();
-            lines.sort();
-            lines.join("\n")
+            let text = format_dir_entries(entries.flatten().map(|e| {
+                (
+                    e.file_type().map(|ft| ft.is_dir()).unwrap_or(false),
+                    e.file_name().to_string_lossy().into_owned(),
+                )
+            }));
+            truncate(&text)
         }
         Err(e) => format!("디렉토리 읽기 실패: {e}"),
     }
@@ -4686,6 +4710,23 @@ mod tests {
     fn parse_action_없으면_none() {
         let text = "THOUGHT: 완료\nANSWER: 결과입니다.";
         assert!(parse_action(text).is_none());
+    }
+
+    #[test]
+    fn format_dir_entries_는_항목_수와_바이트_상한을_지킨다() {
+        let entries = (0..MAX_LIST_DIR_ENTRIES + 50).map(|i| (i % 2 == 0, format!("entry-{i:05}")));
+        let text = format_dir_entries(entries);
+        assert!(text.contains("목록 상한으로 생략"), "{text}");
+        assert!(text.lines().count() <= MAX_LIST_DIR_ENTRIES + 1);
+
+        let long_names = (0..200).map(|i| (false, format!("{i:03}-{}", "x".repeat(10_000))));
+        let text = format_dir_entries(long_names);
+        assert!(text.contains("목록 상한으로 생략"));
+        assert!(
+            text.len() <= MAX_LIST_DIR_OUTPUT_BYTES + 128,
+            "{}",
+            text.len()
+        );
     }
 
     #[test]
