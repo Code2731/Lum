@@ -111,7 +111,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 - `edit_apply`/ReAct `apply_patch`의 대상 파일 읽기는 8MB 상한(`read_text_limited`)을 적용합니다.
 - 로컬 git 명령 출력은 `process_io::output_capped`로 제한합니다(git diff/stat 4MB, 컨텍스트·squad git 1MB, MCP `git_diff` 4MB, stderr 64KB). 두 스트림을 별도 스레드로 동시에 읽어 파이프 교착 없이 초과분을 버립니다.
 - 보조 프로세스도 상한을 둡니다: SCIP `print` 8MB·인덱스 빌드 1MB 버퍼(120초 타임아웃 kill), LoRA 학습 로그 4KB/줄·Python 런타임 감지 15초 타임아웃, 하드웨어 감지 명령 256KB, `ps` 1MB. `~/.lum_lora_runs.json` 로드도 8MB 상한을 둡니다.
-- HuggingFace 모델 다운로드(`mistral_setup`, `models`)는 임시 `.lum-part-*` 파일에 스트리밍 → `Content-Length` 일치 검증(`http_client::verify_download_complete`) → `fsync` → `rename`으로 교체하고, 실패/취소 시 임시 파일·미완성 모델 디렉터리·취소 맵을 정리합니다. 부분·손상 파일이 캐시된 모델로 로드되지 않습니다.
+- HuggingFace 모델 다운로드(`mistral_setup`, `models`)는 고유한 숨김 임시 파일(`temp_sibling_path`)을 `create_new` + Unix `0600`(`create_private_new_file`)으로 생성해 기존 파일/심볼릭 링크를 따르지 않고, 스트리밍 → `Content-Length` 일치 검증(`http_client::verify_download_complete`) → `fsync` → `rename`으로 교체합니다. 실패/취소 시 임시 파일·미완성 모델 디렉터리·취소 맵을 정리해 부분·손상 파일이 캐시된 모델로 로드되지 않습니다.
 - 셸 통합용 bash/zsh init 파일은 공용 `/tmp` 고정 경로 대신 사용자 홈의 `~/.lum_shell_init/`(Unix 0700) 아래에 원자 0600 파일로 생성합니다 — 다른 로컬 사용자의 파일 선점·교체를 방지합니다.
 - Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
 - Healing dataset append/export/rewrite(망각)와 ReAct 백업도 Unix에서 `0600` 파일·`0700` 디렉터리로 제한합니다. export·rewrite와 백업 manifest는 `atomic_write`를 사용합니다.
@@ -250,7 +250,7 @@ npm run audit:rust
 - `redact_secrets_*` — API 키/PEM/Bearer 마스킹
 - `is_mcp_call_allowed_*` — `mcp:server/tool` 화이트리스트
 - `save_config_*` — 원자 저장/백업 복구, `load_config` 상한 초과 파일 기본값 폴백
-- `fs_atomic::tests` — 원자 쓰기 잔여물 없음, Unix 0700/0600 권한, 상한 텍스트 읽기(`read_text_limited`) 크기/UTF-8 검증
+- `fs_atomic::tests` — 원자 쓰기 잔여물 없음, Unix 0700/0600 권한, 상한 텍스트 읽기(`read_text_limited`) 크기/UTF-8 검증, 다운로드 임시 파일 고유명/`create_new`/0600 검증
 - `react_agent_undo_*` — 백업/복원 정합성, `format_dir_entries` 목록 항목/바이트 상한
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb, `chmod -R 777 /`, 디스크 파괴 도구 등)
 - `audio::tests` — 보이스 훅 env 명령 안전 게이트 및 스크립트 경로 경계(외부/하위/심볼릭 링크) + Whisper 다운로드 HTTPS 리다이렉트/크기 상한

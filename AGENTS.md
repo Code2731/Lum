@@ -282,7 +282,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `path_guard::safe_relative_target_within` — HF 파일 경로의 기존 구성요소에 symlink가 있으면 거부.
   - `models.rs`/`mistral_setup.rs` 다운로드 경로에 적용(다운로드 전 폴더 symlink 탈출 차단).
   - 회귀 가드 2건 추가(자식 디렉터리 생성/파일 거부, Unix symlink 탈출 거부).
-- **검증 기준**: `cargo test --no-default-features` 523 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 211 — 모델 다운로드 임시 파일 생성 경계**:
+  - `fs_atomic::temp_sibling_path`(고유 숨김 임시 경로) + `create_private_new_file`(`create_new`, Unix 0600) 추가.
+  - `models.rs`/`mistral_setup.rs` HF 다운로드 임시 파일을 `File::create`에서 교체 — 기존 파일/심볼릭 링크 덮어쓰기 방지.
+  - 회귀 가드 1건 추가(고유 경로/이미 존재 시 실패/Unix 권한).
+- **검증 기준**: `cargo test --no-default-features` 524 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

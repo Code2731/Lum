@@ -122,14 +122,8 @@ async fn hf_download_file(
     }
 
     let total = resp.content_length();
-    let tmp = dest.with_file_name(format!(
-        ".{}.lum-part-{}",
-        dest.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("download"),
-        std::process::id()
-    ));
-    let mut file = tokio::fs::File::create(&tmp)
+    let tmp = crate::fs_atomic::temp_sibling_path(dest, "lum-part");
+    let mut file = crate::fs_atomic::create_private_new_file(&tmp)
         .await
         .map_err(|e| LumError::Io(e.to_string()))?;
     let mut downloaded: u64 = 0;

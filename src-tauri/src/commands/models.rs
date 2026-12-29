@@ -376,15 +376,10 @@ pub async fn download_model(
                 .await
                 .map_err(|e| LumError::Io(e.to_string()))?;
         }
-        let tmp_name = out_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("download");
-        let tmp_path =
-            out_path.with_file_name(format!(".{}.lum-part-{}", tmp_name, std::process::id()));
+        let tmp_path = crate::fs_atomic::temp_sibling_path(out_path, "lum-part");
         let mut cancelled = false;
         let write_result: Result<()> = async {
-            let mut file = tokio::fs::File::create(&tmp_path)
+            let mut file = crate::fs_atomic::create_private_new_file(&tmp_path)
                 .await
                 .map_err(|e| LumError::Io(e.to_string()))?;
             let mut downloaded = 0u64;

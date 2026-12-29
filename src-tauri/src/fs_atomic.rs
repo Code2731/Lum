@@ -82,6 +82,27 @@ pub fn atomic_write_str(path: &Path, data: &str) -> std::io::Result<()> {
     atomic_write(path, data.as_bytes())
 }
 
+/// 같은 디렉터리 안에서 충돌하지 않는 임시 파일 경로(숨김 이름)를 만든다.
+pub fn temp_sibling_path(path: &Path, tag: &str) -> PathBuf {
+    let seq = WRITE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("download");
+    path.with_file_name(format!(".{name}.{tag}-{}-{seq}", std::process::id()))
+}
+
+/// 기존 파일/심볼릭 링크를 덮어쓰지 않는 새 임시 파일을 만든다(Unix 0600).
+pub async fn create_private_new_file(path: &Path) -> std::io::Result<tokio::fs::File> {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        options.mode(0o600);
+    }
+    options.open(path).await
+}
+
 /// 파일을 `max_bytes` 상한 내에서만 읽어 UTF-8 문자열로 반환한다.
 /// metadata 검사 후 `read_to_string`하는 방식과 달리 파일이 커지는 TOCTOU에도
 /// 상한+1바이트만 읽으므로 메모리 소진을 막는다.
@@ -195,6 +216,30 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(
                 std::fs::metadata(&new_file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn temp_sibling_path와_create_private_new_file은_새_파일만_허용한다() {
+        let dir = temp_dir("temp_new");
+        let target = dir.join("model.bin");
+        let a = temp_sibling_path(&target, "lum-part");
+        let b = temp_sibling_path(&target, "lum-part");
+        assert_ne!(a, b);
+        assert_eq!(a.parent(), target.parent());
+
+        let file = create_private_new_file(&a).await.unwrap();
+        drop(file);
+        let err = create_private_new_file(&a).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&a).unwrap().permissions().mode() & 0o777,
                 0o600
             );
         }
