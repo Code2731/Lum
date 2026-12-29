@@ -17,9 +17,9 @@
 
 use crate::error::{LumError, Result};
 use serde::{Deserialize, Serialize};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use tauri::command;
+use tokio::io::AsyncWriteExt;
 
 // ─── 데이터 구조 ──────────────────────────────────────────────────────────────
 
@@ -288,6 +288,15 @@ fn safe_path(cwd: &str, file: &str) -> Result<PathBuf> {
         base.join(file)
     };
 
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() {
+            return Err(LumError::Security(format!(
+                "파일 심볼릭 링크는 편집할 수 없습니다: {}",
+                target.display()
+            )));
+        }
+    }
+
     // path traversal 방지: cwd 밖 쓰기 차단.
     // base는 실재해야 정상. target은 새 파일이면 canonicalize 실패 —
     // 이 경우 parent를 canonicalize해서 symlink escape까지 검증한다.
@@ -318,6 +327,13 @@ fn safe_path(cwd: &str, file: &str) -> Result<PathBuf> {
     // cwd 안이라도 .git 훅/.lum_* 내부는 금지 — AI 편집 경로로 지속적 코드 실행을 심는 것 방지.
     crate::path_guard::ensure_not_forbidden_rel(&canonical_base, &canonical_target)
         .map_err(LumError::Security)?;
+    if let Some(name) = canonical_target.file_name().and_then(|n| n.to_str()) {
+        if crate::path_guard::is_sensitive_file(name) {
+            return Err(LumError::Security(format!(
+                "민감한 파일은 편집할 수 없습니다: {name}"
+            )));
+        }
+    }
     Ok(canonical_target)
 }
 
@@ -333,14 +349,17 @@ pub async fn apply_edit_block(
 
     // 새 파일 생성 또는 기존 파일 수정
     if search.is_empty() {
-        // create_new로 존재 확인과 생성을 하나의 연산으로 묶어 덮어쓰기를 막는다.
-        let mut new_file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
+        // create_new + Unix 0600으로 덮어쓰기 방지, write 후 fsync.
+        let mut new_file = crate::fs_atomic::create_private_new_file(&target)
+            .await
             .map_err(|e| LumError::Io(format!("새 파일 생성 실패 (기존 파일은 보존): {e}")))?;
         new_file
             .write_all(replace.as_bytes())
+            .await
+            .map_err(|e| LumError::Io(e.to_string()))?;
+        new_file
+            .sync_all()
+            .await
             .map_err(|e| LumError::Io(e.to_string()))?;
         return Ok(ApplyResult {
             file,
@@ -514,6 +533,68 @@ bar
         )
         .await
         .is_ok());
+        std::fs::remove_dir_all(cwd).unwrap();
+    }
+
+    #[tokio::test]
+    async fn apply_edit_block은_민감파일과_symlink를_거부한다() {
+        let cwd = std::env::temp_dir().join(format!(
+            "lum_edit_guard_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let normal = cwd.join("normal.txt");
+        std::fs::write(&normal, "SECRET=before").unwrap();
+
+        let env_err = apply_edit_block(
+            cwd.to_string_lossy().into_owned(),
+            ".env".into(),
+            "".into(),
+            "SECRET=after".into(),
+        )
+        .await;
+        assert!(env_err.is_err());
+        assert!(!cwd.join(".env").exists());
+
+        let cred_err = apply_edit_block(
+            cwd.to_string_lossy().into_owned(),
+            "credentials.json".into(),
+            "".into(),
+            "{}".into(),
+        )
+        .await;
+        assert!(cred_err.is_err());
+        assert!(!cwd.join("credentials.json").exists());
+
+        let link_err = apply_edit_block(
+            cwd.to_string_lossy().into_owned(),
+            "normal.txt".into(),
+            "SECRET=before".into(),
+            "SECRET=after".into(),
+        )
+        .await;
+        assert!(link_err.is_ok());
+        assert_eq!(std::fs::read_to_string(&normal).unwrap(), "SECRET=after");
+
+        #[cfg(unix)]
+        {
+            let link = cwd.join("link.txt");
+            std::os::unix::fs::symlink(&normal, &link).unwrap();
+            let r = apply_edit_block(
+                cwd.to_string_lossy().into_owned(),
+                "link.txt".into(),
+                "SECRET=after".into(),
+                "SECRET=link".into(),
+            )
+            .await;
+            assert!(r.is_err());
+            assert_eq!(std::fs::read_to_string(&normal).unwrap(), "SECRET=after");
+        }
+
         std::fs::remove_dir_all(cwd).unwrap();
     }
 

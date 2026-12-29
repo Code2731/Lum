@@ -108,6 +108,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 - 임시 파일에 쓰고 `fsync` 후 `rename`으로 교체 — 부분 기록/손상 방지.
 - `~/.lum_mcp.json`(MCP 환경 토큰 포함 가능), `~/.lum_skills.json`, `~/.lum_ssh_profiles.json`, `~/.lum_squads.json`도 `atomic_write`로 저장하고, LoRA 실행 디렉터리·`config.yaml`은 Unix 0700/0600을 적용합니다.
 - 워크스페이스 소스 편집(`edit_apply`, ReAct `write_file`/`apply_patch`)도 `atomic_write_preserve_permissions`로 원자 교체합니다 — 기존 파일 권한은 보존하고, 신규 파일은 Unix 0600으로 생성합니다.
+- `edit_apply`도 최종 대상이 심볼릭 링크거나 민감 파일(`.env`, `credentials.json`, 키 파일 등)이면 거부하며, 새 파일 생성은 `create_private_new_file`(`create_new` + Unix 0600) + `sync_all`로 처리합니다.
 - `edit_apply`/ReAct `apply_patch`의 대상 파일 읽기는 8MB 상한(`read_text_limited`)을 적용합니다.
 - 삭제 명령(`squad_remove`, `lora_forge_remove`, `delete_mistral_model`)은 `resolve_existing_child_dir`/`resolve_existing_dir_under`로 대상이 해당 루트(`~/.lum_squads`, `~/.lum_lora_runs`, 모델 루트) 하위의 일반 디렉터리인지 확인한 뒤에만 `remove_dir_all`을 호출합니다. 루트 밖 경로·루트 자신·심볼릭 링크는 거부하고, squad 브랜치 삭제는 브랜치명 검증을 통과한 경우에만 실행합니다.
 - 로컬 git 명령 출력은 `process_io::output_capped`로 제한합니다(git diff/stat 4MB, 컨텍스트·squad git 1MB, MCP `git_diff` 4MB, stderr 64KB). 두 스트림을 별도 스레드로 동시에 읽어 파이프 교착 없이 초과분을 버립니다.
@@ -254,6 +255,7 @@ npm run audit:rust
 - `save_config_*` — 원자 저장/백업 복구, `load_config` 상한 초과 파일 기본값 폴백
 - `fs_atomic::tests` — 원자 쓰기 잔여물 없음, Unix 0700/0600 권한, 상한 텍스트 읽기(`read_text_limited`) 크기/UTF-8 검증, 다운로드 임시 파일 고유명/`create_new`/0600 검증
 - `react_agent_undo_*` — 백업/복원 정합성, `format_dir_entries` 목록 항목/바이트 상한, manifest 복원 traversal 거부
+- `edit_apply::tests` — 민감 파일/기존 symlink 편집 거부
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb, `chmod -R 777 /`, 디스크 파괴 도구 등)
 - `audio::tests` — 보이스 훅 env 명령 안전 게이트 및 스크립트 경로 경계(외부/하위/심볼릭 링크) + Whisper 다운로드 HTTPS 리다이렉트/크기 상한
 - `test_runner::tests` — 악성 `scripts.test` 자동 감지 제외, 위험한 사용자 지정 테스트 명령 거부

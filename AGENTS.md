@@ -294,7 +294,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `restore_from_manifest`가 `create_dir_all` 전에 `safe_relative_target_within`으로 entry를 검증하고 `cwd`를 canonicalize.
   - 백업 원본(`run_dir.join(rel)`)에도 같은 상대 경로/symlink 검증 적용.
   - 회귀 가드 1건 추가(manifest traversal entry가 외부 디렉터리를 만들지 않음).
-- **검증 기준**: `cargo test --no-default-features` 526 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 214 — edit_apply 민감 파일/symlink 가드·새 파일 원자 생성**:
+  - `edit_apply::safe_path`가 최종 대상 symlink와 민감 파일을 거부(ReAct/컨텍스트와 동일 정책).
+  - 새 파일 생성을 `create_private_new_file`(create_new + Unix 0600) + `sync_all`로 전환.
+  - 회귀 가드 1건 추가(민감 파일·Unix symlink 거부, 일반 편집 정상).
+- **검증 기준**: `cargo test --no-default-features` 527 + 19, `npx vitest run` 2,196, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 
