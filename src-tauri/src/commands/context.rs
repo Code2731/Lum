@@ -239,6 +239,19 @@ pub fn read_text_file(path: String, cwd: Option<String>) -> Result<String, Strin
     if ext != "md" && ext != "markdown" {
         return Err("지원하지 않는 파일 형식입니다. .md 파일만 미리봅니다.".to_string());
     }
+    if let Ok(meta) = std::fs::symlink_metadata(&resolved) {
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "심볼릭 링크 파일은 미리보기할 수 없습니다: {}",
+                resolved.display()
+            ));
+        }
+    }
+    if let Some(name) = resolved.file_name().and_then(|n| n.to_str()) {
+        if crate::path_guard::is_sensitive_file(name) {
+            return Err(format!("민감한 파일은 미리보기할 수 없습니다: {name}"));
+        }
+    }
 
     if !resolved.is_file() {
         return Err(format!("파일이 아닙니다: {}", resolved.display()));
@@ -468,6 +481,50 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.path);
         }
+    }
+
+    #[test]
+    fn read_text_file은_민감파일과_symlink를_거부한다() {
+        use super::read_text_file;
+        let root = std::env::temp_dir().join(format!(
+            "lum_read_text_guard_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(".env.md"), "SECRET=leaked").unwrap();
+        let err = read_text_file(
+            root.join(".env.md").to_string_lossy().to_string(),
+            Some(root.to_string_lossy().to_string()),
+        )
+        .unwrap_err();
+        assert!(err.contains("민감"), "{err}");
+
+        let ok_path = root.join("guide.md");
+        std::fs::write(&ok_path, "# hello").unwrap();
+        assert_eq!(
+            read_text_file(
+                ok_path.to_string_lossy().to_string(),
+                Some(root.to_string_lossy().to_string()),
+            )
+            .unwrap(),
+            "# hello"
+        );
+
+        #[cfg(unix)]
+        {
+            let link = root.join("link.md");
+            std::os::unix::fs::symlink(&ok_path, &link).unwrap();
+            assert!(read_text_file(
+                link.to_string_lossy().to_string(),
+                Some(root.to_string_lossy().to_string()),
+            )
+            .is_err());
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

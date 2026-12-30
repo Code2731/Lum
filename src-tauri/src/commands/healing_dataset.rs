@@ -174,6 +174,8 @@ pub async fn record_healing_decision(
     // 기존 파일에 느슨한 권한이 있으면 보정한다.
     let _ = crate::fs_atomic::restrict_file_permissions(&path);
     writeln!(f, "{line}").map_err(|e| LumError::Io(e.to_string()))?;
+    f.sync_all()
+        .map_err(|e| LumError::Io(format!("dataset 파일 동기화 실패: {e}")))?;
 
     // Phase 120: approve 시 자동 학습 루프 트리거. fire-and-forget — 호출자 영향 없음.
     if decision == "approve" {

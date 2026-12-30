@@ -315,7 +315,12 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 219 — 릴리스 품질 게이트 재검증**:
   - `cargo fmt --check`, `cargo clippy --no-default-features --all-targets -- -D warnings`, `cargo test --no-default-features` 529 + 19, Vitest 2,198, Playwright 32/32, `npm run lint`, `npm run build`, `npm run check:bundle` 728.5 kB, `npm run check:version` 0.4.1, `npm run check:workflows` 3개/19개, `npm run mvp:readiness` 9/9, `npm audit --omit=dev --audit-level=high` 0 vulnerabilities 통과.
   - 로컬 `cargo-audit` 바이너리 미설치로 `audit:rust`는 이번 로컬 재실행에서 제외(의존성 변경 없음, CI·주간 감사 워크플로가 수행).
-- **검증 기준**: `cargo test --no-default-features` 529 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 220 — Markdown 미리보기 경계·저장소 정합성**:
+  - `context::read_text_file`이 민감 파일(`.env.md` 등)과 symlink를 거부.
+  - `healing_dataset` append에 `sync_all` 추가.
+  - `squad` 저장소 뮤텍스 직렬화 + `~/.lum_squads` `ensure_private_dir`(Unix 0700).
+  - 회귀 가드 1건 추가(민감 md/symlink 거부, 일반 md 미리보기).
+- **검증 기준**: `cargo test --no-default-features` 530 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

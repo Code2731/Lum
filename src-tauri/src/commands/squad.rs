@@ -9,6 +9,14 @@ use crate::platform;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
+
+/// squad 저장소 read-modify-write 직렬화 — 동시 생성/삭제 시 lost update 방지.
+static SQUAD_STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn store_lock() -> MutexGuard<'static, ()> {
+    SQUAD_STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn squads_path() -> PathBuf {
     platform::home_dir().join(".lum_squads.json")
@@ -151,7 +159,8 @@ pub fn squad_create(
     let branch = format!("lum-squad/{}", id);
     validate_branch_name(&branch)?;
 
-    std::fs::create_dir_all(squads_dir()).map_err(|e| format!("squads 디렉터리 생성 실패: {e}"))?;
+    crate::fs_atomic::ensure_private_dir(&squads_dir())
+        .map_err(|e| format!("squads 디렉터리 생성 실패: {e}"))?;
     let worktree_path = squads_dir().join(&id);
     if worktree_path.exists() {
         return Err(format!(
@@ -178,6 +187,7 @@ pub fn squad_create(
         created_at: now,
     };
 
+    let _guard = store_lock();
     let mut store = load_store();
     store.squads.push(squad.clone());
     save_store(&store)?;
@@ -187,6 +197,7 @@ pub fn squad_create(
 /// squad 제거 — git worktree remove + 브랜치 삭제. 변경사항은 잃을 수 있으므로 force.
 #[tauri::command]
 pub fn squad_remove(id: String) -> Result<(), String> {
+    let _guard = store_lock();
     let mut store = load_store();
     let idx = store
         .squads

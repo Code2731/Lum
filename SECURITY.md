@@ -47,7 +47,7 @@ HF 모델 다운로드(`commands/models.rs`·`commands/mistral_setup.rs`)도 HF 
 
 공용 `fs_atomic::read_text_limited`는 상한+1바이트만 읽어 metadata 검사 후 읽기(TOCTOU)나 크기 검사 전 전체 읽기로 인한 OOM을 막습니다. RAG 인덱싱·`rag_context_for_file`(2MB), 호출 그래프/repo map 파싱(500KB), 컨텍스트 수집(2MB/1.2MB), ReAct `read_file`(8MB), `lum-mcp-server` `read_file`/`read_file_lines`(8MB), 음성 전사/Whisper 출력 파일(1MB)에 적용됩니다.
 
-AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credentials*`, 키 파일 등)을 `path_guard::is_sensitive_file`로 제외하며, 디렉토리 스캔은 최대 5000개 항목·깊이 32로 제한합니다.
+AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credentials*`, 키 파일 등)을 `path_guard::is_sensitive_file`로 제외하며, 디렉토리 스캔은 최대 5000개 항목·깊이 32로 제한합니다. Markdown 미리보기(`read_text_file`)도 민감 파일과 심볼릭 링크를 거부합니다.
 
 ### 2.2 AI 실행 게이트
 
@@ -118,7 +118,8 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 - HuggingFace 모델 다운로드(`mistral_setup`, `models`)는 고유한 숨김 임시 파일(`temp_sibling_path`)을 `create_new` + Unix `0600`(`create_private_new_file`)으로 생성해 기존 파일/심볼릭 링크를 따르지 않고, 스트리밍 → `Content-Length` 일치 검증(`http_client::verify_download_complete`) → `fsync` → `rename`으로 교체합니다. 실패/취소 시 임시 파일·미완성 모델 디렉터리·취소 맵을 정리해 부분·손상 파일이 캐시된 모델로 로드되지 않습니다.
 - 셸 통합용 bash/zsh init 파일은 공용 `/tmp` 고정 경로 대신 사용자 홈의 `~/.lum_shell_init/`(Unix 0700) 아래에 원자 0600 파일로 생성합니다 — 다른 로컬 사용자의 파일 선점·교체를 방지합니다.
 - Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
-- Healing dataset append/export/rewrite(망각)와 ReAct 백업도 Unix에서 `0600` 파일·`0700` 디렉터리로 제한합니다. export·rewrite와 백업 manifest는 `atomic_write`를 사용합니다.
+- Healing dataset append/export/rewrite(망각)와 ReAct 백업도 Unix에서 `0600` 파일·`0700` 디렉터리로 제한합니다. append는 `writeln!` 후 `sync_all`, export·rewrite와 백업 manifest는 `atomic_write`를 사용합니다.
+- Squad 저장소(`~/.lum_squads.json`)는 뮤텍스로 직렬화하고 `~/.lum_squads` 디렉터리를 Unix `0700`(`ensure_private_dir`)으로 생성합니다.
 - 음성 녹음 데이터도 Unix에서 `~/.lum_whisper`·`recordings` 디렉터리를 `0700`, 녹음 WAV와 기본 훅 템플릿 파일을 `0600`으로 생성합니다.
 - Whisper 모델 저장 폴더(`~/.lum_whisper/models`)도 Unix `0700`으로 제한하고, `.part-*` 임시 모델 파일은 생성 시점부터 `0600`으로 만들어 flush·`fsync` 후 rename합니다. 실패·rename 실패 시 임시 파일을 삭제합니다.
 - 설정 파일 손상 시 `.bak` 백업으로 복구합니다.
@@ -245,7 +246,7 @@ npm run audit:rust
 주요 가드:
 - `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크/민감 파일 쓰기·삭제 차단
 - `path_guard::tests` — 안전한 자식 디렉터리 준비/존재 디렉터리 경계 검증/상대 경로 검증, symlink 탈출 거부(Unix)
-- `commands::context::tests` — `read_path_for_context` 민감 파일 제외 및 프로젝트 밖 symlink 차단
+- `commands::context::tests` — `read_path_for_context` 민감 파일 제외 및 프로젝트 밖 symlink 차단, `read_text_file` 민감 파일/symlink 거부
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단
 - `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 공용 HTTPS 리다이렉트 정책(HTTP/메타데이터 차단) + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + AI 스트림 누적 상한(`account_stream_bytes`) + 다운로드 길이 불일치 검증
 - `models::tests` — HF 파일 경로 traversal 거부 + HF HTTP 코드 분류
