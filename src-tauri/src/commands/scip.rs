@@ -831,13 +831,27 @@ fn trim_bytes_tail(input: &str, max_bytes: usize) -> String {
 }
 
 fn build_scip_backend_status(cwd: &str, entry: &BackendEntry) -> ScipBackend {
-    let root = scip_root_for_workspace(cwd);
-    let _ = std::fs::create_dir_all(&root);
-    let index_path = scip_index_path(&root, entry.key);
-    let index_exists = index_path
-        .metadata()
-        .map(|meta| meta.is_file() && meta.len() > 0)
-        .unwrap_or(false);
+    let workspace = Path::new(cwd);
+    // `.lum_scip`이 파일/symlink면 만들거나 따라가지 않는다.
+    let safe_root = workspace
+        .is_dir()
+        .then(|| crate::path_guard::prepare_child_dir(workspace, ".lum_scip").ok())
+        .flatten();
+    let safe_index = safe_root.as_ref().and_then(|root| {
+        crate::path_guard::safe_relative_target_within(root, &format!("{}/index.scip", entry.key))
+            .ok()
+    });
+    let root = safe_root.unwrap_or_else(|| scip_root_for_workspace(cwd));
+    let (index_path, index_exists) = match safe_index {
+        Some(path) => {
+            let exists = path
+                .metadata()
+                .map(|meta| meta.is_file() && meta.len() > 0)
+                .unwrap_or(false);
+            (path, exists)
+        }
+        None => (scip_index_path(&root, entry.key), false),
+    };
     ScipBackend {
         language: entry.language.to_string(),
         key: entry.key.to_string(),
@@ -984,7 +998,17 @@ pub async fn scip_rebuild_index(
     let force = force.unwrap_or(false);
     let mut results = Vec::new();
     for entry in entries {
-        let backend = build_scip_backend_status(&cwd, entry);
+        let mut backend = build_scip_backend_status(&cwd, entry);
+        // 인덱스 출력 경로는 `.lum_scip/<language>` symlink 탈출을 막기 위해 canonical 경로로 고정한다.
+        let safe_index = crate::path_guard::prepare_child_dir(workspace, ".lum_scip")
+            .and_then(|root| crate::path_guard::prepare_child_dir(&root, entry.key))
+            .map(|lang| lang.join("index.scip"))
+            .map_err(LumError::Security)?;
+        backend.index_path = safe_index.to_string_lossy().into_owned();
+        backend.index_exists = safe_index
+            .metadata()
+            .map(|meta| meta.is_file() && meta.len() > 0)
+            .unwrap_or(false);
         let requested_by_key = requested
             .as_ref()
             .and_then(|r| scip_backend_by_request(r))
@@ -1021,10 +1045,6 @@ pub async fn scip_rebuild_index(
         }
 
         let index_path = Path::new(&backend.index_path);
-        if let Some(dir) = index_path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-
         let candidates = build_command_candidates(index_path);
         let mut last_attempt = ScipCommandAttempt {
             command: String::new(),
@@ -1409,6 +1429,50 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn scip_backend_status는_lum_scip_파일을_따라가지_않는다() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("시간 계산")
+            .as_nanos();
+        let workspace = env::temp_dir().join(format!("lum_scip_test_blocker_{nonce}"));
+        fs::create_dir_all(&workspace).unwrap();
+        let blocker = workspace.join(".lum_scip");
+        fs::write(&blocker, "not a dir").unwrap();
+        let backends = detect_scip_backends(Some(workspace.to_string_lossy().to_string()));
+        let rust_backend = backends
+            .iter()
+            .find(|b| b.language == "Rust")
+            .expect("Rust 백엔드 항목");
+        assert!(!rust_backend.index_exists);
+        assert_eq!(fs::read_to_string(&blocker).unwrap(), "not a dir");
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scip_backend_status는_lum_scip_symlink_탈출을_따르지_않는다() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("시간 계산")
+            .as_nanos();
+        let workspace = env::temp_dir().join(format!("lum_scip_test_symlink_{nonce}"));
+        let outside = env::temp_dir().join(format!("lum_scip_test_outside_{nonce}"));
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(outside.join("rust")).unwrap();
+        fs::write(outside.join("rust").join("index.scip"), b"bad").unwrap();
+        std::os::unix::fs::symlink(&outside, workspace.join(".lum_scip")).unwrap();
+        let backends = detect_scip_backends(Some(workspace.to_string_lossy().to_string()));
+        let rust_backend = backends
+            .iter()
+            .find(|b| b.language == "Rust")
+            .expect("Rust 백엔드 항목");
+        assert!(!rust_backend.index_exists);
+        let _ = fs::remove_dir_all(&workspace);
+        let _ = fs::remove_dir_all(&outside);
     }
 
     #[test]

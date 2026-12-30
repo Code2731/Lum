@@ -327,7 +327,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 222 — Rust 의존성 감사 재실행**:
   - `cargo-audit` 0.23.0 설치 후 `npm run audit:rust`: 기본 빌드 그래프 448개 패키지 검사, 새 advisory 0건.
   - 전체 lockfile advisory 34건은 모두 optional 기능 전용(기본 그래프 밖) 확인; `SECURITY.md` 기준일·내역 갱신.
-- **검증 기준**: `cargo test --no-default-features` 531 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 223 — SCIP 인덱스 경로 symlink 경계**:
+  - `build_scip_backend_status`가 `<workspace>/.lum_scip`을 `prepare_child_dir`로만 준비하고 안전하지 않으면 `index_exists=false`(symlink 추적 안 함).
+  - `scip_rebuild_index`가 `.lum_scip/<language>` canonical 경로를 강제해 외부 SCIP 바이너리에 symlink 탈출 경로를 전달하지 않음.
+  - 회귀 가드 2건 추가(`.lum_scip` 파일 차단, Unix symlink 탈출 차단).
+- **검증 기준**: `cargo test --no-default-features` 532 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 
