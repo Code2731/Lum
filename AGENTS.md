@@ -324,6 +324,9 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `resolve_run_output_dir` — `run.id` 단일 컴포넌트 검증 + `<runs_root>/<run.id>`와 `output_dir` canonical 일치 확인.
   - `lora_forge_can_load`·자동 hot-swap에서 경계 밖/다른 run 디렉터리는 거부/skip.
   - 회귀 가드 1건 추가(정상/루트 밖/다른 run/traversal id).
+- **Phase 222 — Rust 의존성 감사 재실행**:
+  - `cargo-audit` 0.23.0 설치 후 `npm run audit:rust`: 기본 빌드 그래프 448개 패키지 검사, 새 advisory 0건.
+  - 전체 lockfile advisory 34건은 모두 optional 기능 전용(기본 그래프 밖) 확인; `SECURITY.md` 기준일·내역 갱신.
 - **검증 기준**: `cargo test --no-default-features` 531 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
