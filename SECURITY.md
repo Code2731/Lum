@@ -67,6 +67,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 - **테스트 명령 안전 게이트**: `test_runner`의 자동 감지(`package.json` `scripts.test`)와 사용자 지정 `run_tests` 명령도 같은 `sandbox::verify_command_safety`를 통과해야 합니다. 악성 `"test"` 스크립트(`rm -rf /`, `curl ... | bash` 등)는 자동 감지에서 제외되고, 지정 명령이 차단 등급이면 `Security` 오류로 실행을 거부합니다.
   - 테스트 출력은 stdout/stderr 각각 1MB 스트리밍 상한으로 버퍼링한 뒤 tail 8KB만 반환해 대용량 출력으로 인한 메모리 소진을 방지합니다.
 - ReAct `list_dir` 관찰은 최대 2000개 항목·256KB만 수집한 뒤 4000자로 truncate해 거대한 디렉토리에서 메모리/LLM 컨텍스트가 폭증하지 않게 합니다.
+- ReAct 셸 명령과 LoRA 학습 프로세스는 `kill_on_drop(true)`를 적용해 task/future가 드롭될 때도 자식 프로세스가 남지 않게 합니다(타임아웃/취소 시 `start_kill`+`wait`와 병행).
 - 모든 도구 실행은 사용자 승인 흐름을 전제로 하며, 실행 전 취소 플래그를 확인합니다.
 
 ### 2.3 MCP 최소 권한

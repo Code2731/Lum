@@ -2946,7 +2946,10 @@ async fn run_command_with_cancel(
 ) -> std::result::Result<CommandOutput, String> {
     use tokio::time::{timeout, Duration};
 
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     let mut child = command.spawn().map_err(|e| e.to_string())?;
 
     let stdout = child.stdout.take();

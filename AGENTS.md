@@ -335,6 +335,8 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `process_io::status_with_timeout` 추가(동기 프로세스 polling + 타임아웃 kill).
   - `scip::has_binary`가 `--help`를 5초 타임아웃으로 확인해 멈춘 `scip-*`가 `scip_status` UI를 무한 대기시키지 않게 함.
   - 회귀 가드 1건 추가(빠른 명령 통과/느린 명령 TimedOut).
+- **Phase 225 — 외부 프로세스 kill_on_drop 보강**:
+  - ReAct `run_command_with_cancel`와 LoRA `build_command`에 `kill_on_drop(true)` 추가.
 - **검증 기준**: `cargo test --no-default-features` 533 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands

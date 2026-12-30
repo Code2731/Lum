@@ -386,7 +386,8 @@ fn build_command(run: &ForgeRun) -> Result<TokioCommand> {
         }
         other => return Err(LumError::Io(format!("지원하지 않는 runtime: {other}"))),
     }
-    cmd.stdout(Stdio::piped())
+    cmd.kill_on_drop(true)
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     Ok(cmd)
