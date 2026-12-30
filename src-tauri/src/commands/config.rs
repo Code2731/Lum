@@ -50,7 +50,9 @@ fn is_blocked_metadata_host(host: &str) -> bool {
         .strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
         .unwrap_or(trimmed);
-    let normalized = unbracketed.trim_end_matches('.').to_ascii_lowercase();
+    // IPv6 zone/scope 식별자(`%25eth0`, `%eth0`)를 제거한 주소 본체로 검사.
+    let without_zone = unbracketed.split('%').next().unwrap_or(unbracketed);
+    let normalized = without_zone.trim_end_matches('.').to_ascii_lowercase();
     if let Ok(ip) = normalized.parse::<std::net::IpAddr>() {
         return match ip {
             std::net::IpAddr::V4(v4) => is_blocked_metadata_ipv4(v4),
@@ -916,6 +918,8 @@ mod tests {
             "http://[::ffff:a9fe:a9fe]/latest",
             "http://[fd00:ec2::254]/latest",
             "http://[fe80::1]/",
+            "http://[fe80::1%25eth0]/",
+            "http://[fe80::1%eth0]/",
             "http://[::]/",
             "http://100.100.100.200/",
             "http://metadata.google.internal./computeMetadata",
@@ -925,6 +929,8 @@ mod tests {
             assert!(validate_ai_base_url(raw).is_err(), "차단되어야 함: {raw}");
         }
 
+        assert!(is_blocked_metadata_host("[fe80::1%25eth0]"));
+        assert!(is_blocked_metadata_host("fe80::1%eth0"));
         for raw in [
             "http://127.0.0.1:11434",
             "http://[::1]:8080",

@@ -337,6 +337,9 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - 회귀 가드 1건 추가(빠른 명령 통과/느린 명령 TimedOut).
 - **Phase 225 — 외부 프로세스 kill_on_drop 보강**:
   - ReAct `run_command_with_cancel`와 LoRA `build_command`에 `kill_on_drop(true)` 추가.
+- **Phase 226 — AI URL IPv6 zone-id 우회 차단**:
+  - `is_blocked_metadata_host`가 `%25eth0`/`%eth0` zone/scope 식별자를 제거한 주소 본체로 메타데이터 판정.
+  - `validate_ai_base_url` 메타데이터 우회 테스트에 zone-id 변형 추가.
 - **검증 기준**: `cargo test --no-default-features` 533 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
