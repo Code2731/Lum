@@ -564,8 +564,20 @@ async fn try_auto_hot_swap(app: &AppHandle, run_id: &str) {
     let Some(run) = store.runs.iter().find(|r| r.id == run_id).cloned() else {
         return;
     };
-    let adapter_cfg = std::path::Path::new(&run.output_dir).join("adapter_config.json");
-    let compatible = adapter_cfg.exists();
+    let Some(output_dir) = safe_run_output_dir(&run) else {
+        emit_auto_event(
+            app,
+            serde_json::json!({
+                "phase": "skipped",
+                "reason": "run 출력 디렉터리가 ~/.lum_lora_runs/<run_id> 경계를 벗어남",
+                "run_id": run_id,
+                "ts_ms": now_ms(),
+            }),
+        );
+        return;
+    };
+    let adapter_cfg = output_dir.join("adapter_config.json");
+    let compatible = adapter_cfg.is_file();
 
     let Some(key) = crate::commands::embed::embed_loaded_info() else {
         emit_auto_event(
@@ -605,7 +617,7 @@ async fn try_auto_hot_swap(app: &AppHandle, run_id: &str) {
         app.clone(),
         model_dir,
         gguf_file,
-        run.output_dir.clone(),
+        output_dir.to_string_lossy().into_owned(),
     )
     .await
     {
@@ -902,6 +914,29 @@ pub async fn maybe_auto_train(app: AppHandle) {
     }
 }
 
+/// 저장된 `output_dir`가 `<runs_root>/<run.id>`와 정확히 일치하는 안전한 디렉터리인지 확인.
+fn resolve_run_output_dir(runs_root: &std::path::Path, run: &ForgeRun) -> Option<PathBuf> {
+    crate::path_guard::validate_single_component(&run.id).ok()?;
+    let canonical_root = std::fs::canonicalize(runs_root).ok()?;
+    let expected = crate::path_guard::resolve_existing_dir_under(
+        &canonical_root,
+        &canonical_root.join(&run.id),
+    )
+    .ok()
+    .flatten()?;
+    let target = crate::path_guard::resolve_existing_dir_under(
+        &canonical_root,
+        &PathBuf::from(&run.output_dir),
+    )
+    .ok()
+    .flatten()?;
+    (target == expected).then_some(target)
+}
+
+fn safe_run_output_dir(run: &ForgeRun) -> Option<PathBuf> {
+    resolve_run_output_dir(&runs_dir(), run)
+}
+
 /// 출력 디렉터리에 `adapter_config.json`이 있으면 mistralrs LoRA 로더와 호환.
 #[tauri::command]
 pub fn lora_forge_can_load(run_id: String) -> Result<bool> {
@@ -914,8 +949,10 @@ pub fn lora_forge_can_load(run_id: String) -> Result<bool> {
     if run.status != ForgeStatus::Completed {
         return Ok(false);
     }
-    let path = std::path::Path::new(&run.output_dir).join("adapter_config.json");
-    Ok(path.exists())
+    let Some(output_dir) = safe_run_output_dir(run) else {
+        return Ok(false);
+    };
+    Ok(output_dir.join("adapter_config.json").is_file())
 }
 
 #[cfg(test)]
@@ -1049,6 +1086,58 @@ mod tests {
         assert_eq!(drained.len(), MAX_LOG_TAIL);
         // 가장 오래된 줄(0..49)이 빠지고 마지막 MAX_LOG_TAIL개만 남아야 함.
         assert!(drained.first().unwrap().contains("line 50"));
+    }
+
+    #[test]
+    fn resolve_run_output_dir은_runs_루트_하위_일치_디렉터리만_허용한다() {
+        let root = std::env::temp_dir().join(format!(
+            "lum_lora_runs_boundary_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let run_dir = root.join("lora-1");
+        let other_dir = root.join("lora-2");
+        let outside = std::env::temp_dir().join(format!(
+            "lum_lora_outside_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&run_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let mut run = ForgeRun {
+            id: "lora-1".into(),
+            task: "t".into(),
+            runtime: "mlx-lm".into(),
+            base_model: "b".into(),
+            dataset_path: "d".into(),
+            output_dir: run_dir.to_string_lossy().into_owned(),
+            iters: 1,
+            lora_rank: 2,
+            learning_rate: 1e-5,
+            ts_started_ms: 0,
+            ts_ended_ms: None,
+            status: ForgeStatus::Completed,
+            exit_code: Some(0),
+            log_tail: Vec::new(),
+            auto: false,
+        };
+        assert_eq!(
+            resolve_run_output_dir(&root, &run).unwrap(),
+            std::fs::canonicalize(&run_dir).unwrap()
+        );
+
+        run.output_dir = outside.to_string_lossy().into_owned();
+        assert!(resolve_run_output_dir(&root, &run).is_none());
+        run.output_dir = other_dir.to_string_lossy().into_owned();
+        assert!(resolve_run_output_dir(&root, &run).is_none());
+        run.output_dir = run_dir.to_string_lossy().into_owned();
+        run.id = "../lora-1".into();
+        assert!(resolve_run_output_dir(&root, &run).is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

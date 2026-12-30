@@ -109,6 +109,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 - 설정·메모리·히스토리·LoRA·RAG·세션·워크스페이스·스크립트 저장은 `src-tauri/src/fs_atomic.rs`를 사용합니다.
 - 임시 파일에 쓰고 `fsync` 후 `rename`으로 교체 — 부분 기록/손상 방지.
 - `~/.lum_mcp.json`(MCP 환경 토큰 포함 가능), `~/.lum_skills.json`, `~/.lum_ssh_profiles.json`, `~/.lum_squads.json`도 `atomic_write`로 저장하고, LoRA 실행 디렉터리·`config.yaml`은 Unix 0700/0600을 적용합니다.
+- LoRA run의 `output_dir`은 `lora_forge_can_load`/자동 hot-swap 전에 `resolve_run_output_dir`로 `<runs_root>/<run.id>`와 canonical 경로가 정확히 일치하는지 검증합니다(루트 밖·다른 run 디렉터리·symlink 차단).
 - 워크스페이스 소스 편집(`edit_apply`, ReAct `write_file`/`apply_patch`)도 `atomic_write_preserve_permissions`로 원자 교체합니다 — 기존 파일 권한은 보존하고, 신규 파일은 Unix 0600으로 생성합니다.
 - `edit_apply`도 최종 대상이 심볼릭 링크거나 민감 파일(`.env`, `credentials.json`, 키 파일 등)이면 거부하며, 새 파일 생성은 `create_private_new_file`(`create_new` + Unix 0600) + `sync_all`로 처리합니다.
 - `edit_apply`/ReAct `apply_patch`의 대상 파일 읽기는 8MB 상한(`read_text_limited`)을 적용합니다.
@@ -251,7 +252,7 @@ npm run audit:rust
 - `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 공용 HTTPS 리다이렉트 정책(HTTP/메타데이터 차단) + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + AI 스트림 누적 상한(`account_stream_bytes`) + 다운로드 길이 불일치 검증
 - `models::tests` — HF 파일 경로 traversal 거부 + HF HTTP 코드 분류
 - `process_io::tests` — 상한 출력 수집(동기·비동기 양쪽 파이프 동시 drain, 초과분 폐기, 비동기 타임아웃 kill) 및 `mcp::tests` `read_line_capped` 경계/초과 거부
-- `lora_forge::tests` — `next_line_bounded` 긴 줄 절단/잘림 표시 경계
+- `lora_forge::tests` — `next_line_bounded` 긴 줄 절단/잘림 표시 경계, run output_dir 경계 검증
 - `mcp_server::tests` — `format_directory_entries` 항목 수/바이트 상한
 - `mcp::tests` — `read_line_capped` 경계, `command_exists` 타임아웃/미존재 판정
 - `audio::tests` — 보이스 훅 안전 게이트/경로 경계 + Whisper 다운로드 리다이렉트/크기 상한 + 전사 파일 1MB 상한

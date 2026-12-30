@@ -320,7 +320,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `healing_dataset` append에 `sync_all` 추가.
   - `squad` 저장소 뮤텍스 직렬화 + `~/.lum_squads` `ensure_private_dir`(Unix 0700).
   - 회귀 가드 1건 추가(민감 md/symlink 거부, 일반 md 미리보기).
-- **검증 기준**: `cargo test --no-default-features` 530 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 221 — LoRA run 출력 디렉터리 경계 검증**:
+  - `resolve_run_output_dir` — `run.id` 단일 컴포넌트 검증 + `<runs_root>/<run.id>`와 `output_dir` canonical 일치 확인.
+  - `lora_forge_can_load`·자동 hot-swap에서 경계 밖/다른 run 디렉터리는 거부/skip.
+  - 회귀 가드 1건 추가(정상/루트 밖/다른 run/traversal id).
+- **검증 기준**: `cargo test --no-default-features` 531 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 
