@@ -331,7 +331,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `build_scip_backend_status`가 `<workspace>/.lum_scip`을 `prepare_child_dir`로만 준비하고 안전하지 않으면 `index_exists=false`(symlink 추적 안 함).
   - `scip_rebuild_index`가 `.lum_scip/<language>` canonical 경로를 강제해 외부 SCIP 바이너리에 symlink 탈출 경로를 전달하지 않음.
   - 회귀 가드 2건 추가(`.lum_scip` 파일 차단, Unix symlink 탈출 차단).
-- **검증 기준**: `cargo test --no-default-features` 532 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 224 — SCIP 바이너리 감지 타임아웃**:
+  - `process_io::status_with_timeout` 추가(동기 프로세스 polling + 타임아웃 kill).
+  - `scip::has_binary`가 `--help`를 5초 타임아웃으로 확인해 멈춘 `scip-*`가 `scip_status` UI를 무한 대기시키지 않게 함.
+  - 회귀 가드 1건 추가(빠른 명령 통과/느린 명령 TimedOut).
+- **검증 기준**: `cargo test --no-default-features` 533 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

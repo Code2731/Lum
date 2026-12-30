@@ -115,7 +115,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 - `edit_apply`/ReAct `apply_patch`의 대상 파일 읽기는 8MB 상한(`read_text_limited`)을 적용합니다.
 - 삭제 명령(`squad_remove`, `lora_forge_remove`, `delete_mistral_model`)은 `resolve_existing_child_dir`/`resolve_existing_dir_under`로 대상이 해당 루트(`~/.lum_squads`, `~/.lum_lora_runs`, 모델 루트) 하위의 일반 디렉터리인지 확인한 뒤에만 `remove_dir_all`을 호출합니다. 루트 밖 경로·루트 자신·심볼릭 링크는 거부하고, squad 브랜치 삭제는 브랜치명 검증을 통과한 경우에만 실행합니다.
 - 로컬 git 명령 출력은 `process_io::output_capped`로 제한합니다(git diff/stat 4MB, 컨텍스트·squad git 1MB, MCP `git_diff` 4MB, stderr 64KB). 두 스트림을 별도 스레드로 동시에 읽어 파이프 교착 없이 초과분을 버립니다.
-- 보조 프로세스도 상한을 둡니다: SCIP `print` 8MB·인덱스 빌드 1MB 버퍼(120초 타임아웃 kill), LoRA 학습 로그 4KB/줄·Python 런타임 감지 15초 타임아웃, 하드웨어 감지 명령 256KB, `ps` 1MB. `~/.lum_lora_runs.json` 로드도 8MB 상한을 둡니다.
+- 보조 프로세스도 상한을 둡니다: SCIP `print` 8MB·인덱스 빌드 1MB 버퍼(120초 타임아웃 kill)·바이너리 `--help` 감지 5초 타임아웃(`status_with_timeout`), LoRA 학습 로그 4KB/줄·Python 런타임 감지 15초 타임아웃, 하드웨어 감지 명령 256KB, `ps` 1MB. `~/.lum_lora_runs.json` 로드도 8MB 상한을 둡니다.
 - HuggingFace 모델 다운로드(`mistral_setup`, `models`)는 고유한 숨김 임시 파일(`temp_sibling_path`)을 `create_new` + Unix `0600`(`create_private_new_file`)으로 생성해 기존 파일/심볼릭 링크를 따르지 않고, 스트리밍 → `Content-Length` 일치 검증(`http_client::verify_download_complete`) → `fsync` → `rename`으로 교체합니다. 실패/취소 시 임시 파일·미완성 모델 디렉터리·취소 맵을 정리해 부분·손상 파일이 캐시된 모델로 로드되지 않습니다.
 - 셸 통합용 bash/zsh init 파일은 공용 `/tmp` 고정 경로 대신 사용자 홈의 `~/.lum_shell_init/`(Unix 0700) 아래에 원자 0600 파일로 생성합니다 — 다른 로컬 사용자의 파일 선점·교체를 방지합니다.
 - Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
@@ -252,7 +252,7 @@ npm run audit:rust
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단
 - `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 공용 HTTPS 리다이렉트 정책(HTTP/메타데이터 차단) + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + AI 스트림 누적 상한(`account_stream_bytes`) + 다운로드 길이 불일치 검증
 - `models::tests` — HF 파일 경로 traversal 거부 + HF HTTP 코드 분류
-- `process_io::tests` — 상한 출력 수집(동기·비동기 양쪽 파이프 동시 drain, 초과분 폐기, 비동기 타임아웃 kill) 및 `mcp::tests` `read_line_capped` 경계/초과 거부
+- `process_io::tests` — 상한 출력 수집(동기·비동기 양쪽 파이프 동시 drain, 초과분 폐기, 비동기 타임아웃 kill, 동기 `status_with_timeout` 타임아웃 kill) 및 `mcp::tests` `read_line_capped` 경계/초과 거부
 - `lora_forge::tests` — `next_line_bounded` 긴 줄 절단/잘림 표시 경계, run output_dir 경계 검증
 - `mcp_server::tests` — `format_directory_entries` 항목 수/바이트 상한
 - `mcp::tests` — `read_line_capped` 경계, `command_exists` 타임아웃/미존재 판정

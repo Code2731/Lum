@@ -115,6 +115,34 @@ async fn read_capped_stream<R: tokio::io::AsyncRead + Unpin>(
     Ok((out, truncated))
 }
 
+/// 동기 자식 프로세스를 `timeout` 내에 종료할 때까지 기다린다.
+/// stdout/stdin/stderr는 null로 닫고, 초과 시 kill 후 `TimedOut`을 반환한다.
+pub fn status_with_timeout(
+    command: &mut Command,
+    timeout: Duration,
+) -> std::io::Result<ExitStatus> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = command.spawn()?;
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if started.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "프로세스 실행 시간 초과",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// 비동기 자식 프로세스를 실행하고 stdout/stderr를 각각 상한까지만 보관한다.
 /// `timeout`이 주어지면 초과 시 프로세스를 종료하고 `TimedOut` 오류를 반환한다.
 pub async fn output_capped_tokio(
@@ -257,6 +285,48 @@ mod tests {
         let mut cmd = tokio::process::Command::new("sleep");
         cmd.arg("5");
         cmd
+    }
+
+    #[cfg(windows)]
+    fn fast_std_command() -> Command {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "exit 0"]);
+        cmd
+    }
+
+    #[cfg(not(windows))]
+    fn fast_std_command() -> Command {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "exit 0"]);
+        cmd
+    }
+
+    #[cfg(windows)]
+    fn slow_std_command() -> Command {
+        let mut cmd = Command::new("ping");
+        cmd.args(["-n", "10", "127.0.0.1"]);
+        cmd
+    }
+
+    #[cfg(not(windows))]
+    fn slow_std_command() -> Command {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("5");
+        cmd
+    }
+
+    #[test]
+    fn status_with_timeout_는_느린_명령을_종료하고_빠른_명령은_통과시킨다() {
+        let mut fast = fast_std_command();
+        assert!(status_with_timeout(&mut fast, Duration::from_secs(5))
+            .unwrap()
+            .success());
+
+        let mut slow = slow_std_command();
+        let started = std::time::Instant::now();
+        let err = status_with_timeout(&mut slow, Duration::from_millis(100)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
     #[tokio::test]

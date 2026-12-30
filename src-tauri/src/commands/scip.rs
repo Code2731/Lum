@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command as StdCommand, Stdio};
+use std::process::Command as StdCommand;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tokio::process::Command as TokioCommand;
@@ -170,12 +170,9 @@ fn scip_root_for_workspace(cwd: &str) -> PathBuf {
 }
 
 fn has_binary(binary: &str) -> bool {
-    StdCommand::new(binary)
-        .arg("--help")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .is_ok()
+    let mut cmd = StdCommand::new(binary);
+    cmd.arg("--help");
+    crate::process_io::status_with_timeout(&mut cmd, Duration::from_secs(5)).is_ok()
 }
 
 fn normalize_workspace_path(raw: Option<&str>) -> String {
