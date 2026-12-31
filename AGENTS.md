@@ -344,6 +344,9 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
   - `workspace.rs`/`scripts.rs`의 save/delete read-modify-write를 뮤텍스로 직렬화.
 - **Phase 228 — 컨텍스트 디렉토리 스캔 상한 실효성 수정**:
   - `context::append_dir_inner`가 `read_dir`를 `MAX_CONTEXT_DIR_ENTRIES + 1`개만 지연 수집하도록 변경(기존 전체 collect 후 truncate이던 문제 수정).
+- **Phase 229 — 설정 저장소 동시성 보강**:
+  - `embed::save_last_embed_key`가 `config_mutation_lock` 안에서 load-modify-save 수행.
+  - `mcp.rs` 설정 변경(`save_mcp_server`/`delete_mcp_server`/`mcp_install_recommended`/`mcp_install_presets`)을 `MCP_CONFIG_LOCK`으로 직렬화.
 - **검증 기준**: `cargo test --no-default-features` 533 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands

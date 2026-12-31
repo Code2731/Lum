@@ -13,6 +13,7 @@ use lum_model_key::ModelKey as ParsedEmbedKey;
 
 #[cfg(feature = "embedded-ai")]
 fn save_last_embed_key(key: &str) {
+    let _guard = crate::commands::config::config_mutation_lock();
     let mut config = match crate::commands::config::load_config() {
         Ok(c) => c,
         Err(_) => return,

@@ -109,7 +109,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 
 - 설정·메모리·히스토리·LoRA·RAG·세션·워크스페이스·스크립트 저장은 `src-tauri/src/fs_atomic.rs`를 사용합니다.
 - 임시 파일에 쓰고 `fsync` 후 `rename`으로 교체 — 부분 기록/손상 방지.
-- `~/.lum_mcp.json`(MCP 환경 토큰 포함 가능), `~/.lum_skills.json`, `~/.lum_ssh_profiles.json`, `~/.lum_squads.json`도 `atomic_write`로 저장하고, LoRA 실행 디렉터리·`config.yaml`은 Unix 0700/0600을 적용합니다.
+- `~/.lum_mcp.json`(MCP 환경 토큰 포함 가능), `~/.lum_skills.json`, `~/.lum_ssh_profiles.json`, `~/.lum_squads.json`도 `atomic_write`로 저장하고, LoRA 실행 디렉터리·`config.yaml`은 Unix 0700/0600을 적용합니다. `~/.lum_config.json` 변경(임베디드 마지막 키 저장 포함)은 `config_mutation_lock`, MCP 설정 변경은 `MCP_CONFIG_LOCK`으로 read-modify-write를 직렬화합니다.
 - LoRA run의 `output_dir`은 `lora_forge_can_load`/자동 hot-swap 전에 `resolve_run_output_dir`로 `<runs_root>/<run.id>`와 canonical 경로가 정확히 일치하는지 검증합니다(루트 밖·다른 run 디렉터리·symlink 차단).
 - 워크스페이스 소스 편집(`edit_apply`, ReAct `write_file`/`apply_patch`)도 `atomic_write_preserve_permissions`로 원자 교체합니다 — 기존 파일 권한은 보존하고, 신규 파일은 Unix 0600으로 생성합니다.
 - `edit_apply`도 최종 대상이 심볼릭 링크거나 민감 파일(`.env`, `credentials.json`, 키 파일 등)이면 거부하며, 새 파일 생성은 `create_private_new_file`(`create_new` + Unix 0600) + `sync_all`로 처리합니다.

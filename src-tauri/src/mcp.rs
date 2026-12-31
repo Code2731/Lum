@@ -77,6 +77,13 @@ pub struct McpConfig {
     pub servers: Vec<McpServerSpec>,
 }
 
+/// MCP 설정도 여러 Tauri 커맨드가 read-modify-write하므로 직렬화한다.
+static MCP_CONFIG_LOCK: Mutex<()> = Mutex::new(());
+
+fn config_lock() -> std::sync::MutexGuard<'static, ()> {
+    MCP_CONFIG_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 fn config_path() -> PathBuf {
     platform::home_dir().join(CONFIG_FILE)
 }
@@ -551,6 +558,7 @@ pub fn save_mcp_server(spec: McpServerSpec) -> Result<(), String> {
     if spec.name.trim().is_empty() {
         return Err("서버 이름이 필요합니다".into());
     }
+    let _guard = config_lock();
     let mut cfg = load_config();
     if let Some(idx) = cfg.servers.iter().position(|s| s.name == spec.name) {
         cfg.servers[idx] = spec;
@@ -563,6 +571,7 @@ pub fn save_mcp_server(spec: McpServerSpec) -> Result<(), String> {
 #[tauri::command]
 pub fn delete_mcp_server(name: String, state: tauri::State<'_, McpState>) -> Result<(), String> {
     stop_server_by_name(&state, &name);
+    let _guard = config_lock();
     let mut cfg = load_config();
     cfg.servers.retain(|s| s.name != name);
     save_config(&cfg)
@@ -649,13 +658,16 @@ pub async fn mcp_install_recommended(
         description: Some(rec.description.clone()),
     };
 
-    let mut cfg = load_config();
-    if let Some(idx) = cfg.servers.iter().position(|s| s.name == spec.name) {
-        cfg.servers[idx] = spec.clone();
-    } else {
-        cfg.servers.push(spec.clone());
+    {
+        let _guard = config_lock();
+        let mut cfg = load_config();
+        if let Some(idx) = cfg.servers.iter().position(|s| s.name == spec.name) {
+            cfg.servers[idx] = spec.clone();
+        } else {
+            cfg.servers.push(spec.clone());
+        }
+        save_config(&cfg)?;
     }
-    save_config(&cfg)?;
 
     // 이미 떠 있는 동일 서버가 있으면 새 설정으로 재기동되게 먼저 정리.
     stop_server_by_name(&state, &spec.name);
@@ -726,6 +738,7 @@ pub fn mcp_install_presets() -> Result<Vec<McpServerSpec>, String> {
         },
     ];
 
+    let _guard = config_lock();
     let mut cfg = load_config();
     for p in &presets {
         if !cfg.servers.iter().any(|s| s.name == p.name) {
