@@ -65,6 +65,12 @@ struct SkillStore {
 
 /// 매번 디스크 IO를 피하기 위한 in-memory 캐시. write 시 갱신.
 static CACHE: Mutex<Option<SkillStore>> = Mutex::new(None);
+/// skill 저장소 read-modify-write 직렬화 — 동시 저장/삭제/임베딩 캐시 갱신 lost update 방지.
+static SKILL_STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn store_lock() -> std::sync::MutexGuard<'static, ()> {
+    SKILL_STORE_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -470,7 +476,23 @@ pub async fn find_relevant_skills(goal: &str, limit: usize) -> Vec<Skill> {
         }
 
         if cache_changed {
-            let _ = write_store(&store);
+            let _guard = store_lock();
+            // await 동안 다른 커맨드가 저장한 skill을 보존하기 위해 최신 캐시에 임베딩만 병합.
+            if let Ok(mut latest) = load_store() {
+                let embeddings: HashMap<String, Vec<f32>> = store
+                    .skills
+                    .iter()
+                    .filter_map(|s| s.description_embedding.clone().map(|e| (s.id.clone(), e)))
+                    .collect();
+                for s in latest.skills.iter_mut() {
+                    if s.description_embedding.is_none() {
+                        if let Some(e) = embeddings.get(&s.id) {
+                            s.description_embedding = Some(e.clone());
+                        }
+                    }
+                }
+                let _ = write_store(&latest);
+            }
         }
 
         if scored.is_empty() {
@@ -528,6 +550,7 @@ fn save_skill_impl(mut skill: Skill) -> Result<Skill> {
         return Err(LumError::Config("procedure 비어있음".into()));
     }
 
+    let _guard = store_lock();
     let mut store = load_store()?;
     if skill.id.is_empty() {
         skill.id = make_id();
@@ -573,6 +596,7 @@ pub fn skill_save(skill: Skill) -> Result<Skill> {
 
 #[tauri::command]
 pub fn skill_delete(id: String) -> Result<usize> {
+    let _guard = store_lock();
     let mut store = load_store()?;
     let before = store.skills.len();
     store.skills.retain(|s| s.id != id);
@@ -586,6 +610,7 @@ pub fn skill_delete(id: String) -> Result<usize> {
 /// ReAct 실행 후 호출 가능 — 사용된 skill의 success_count++ + last_used 갱신.
 #[tauri::command]
 pub fn skill_record_use(id: String) -> Result<()> {
+    let _guard = store_lock();
     let mut store = load_store()?;
     let mut hit = false;
     for s in store.skills.iter_mut() {
