@@ -31,10 +31,16 @@ const SENSITIVE_FILE_NAMES: &[&str] = &[
     "id_dsa",
     "id_ecdsa",
     "id_ed25519",
+    "id_ecdsa_sk",
+    "id_ed25519_sk",
     ".netrc",
     ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    ".envrc",
+    ".htpasswd",
+    ".dockercfg",
     "credentials",
-    "credentials.json",
     ".env",
 ];
 
@@ -55,6 +61,10 @@ pub fn is_sensitive_file(name: &str) -> bool {
         return false;
     }
     if SENSITIVE_FILE_NAMES.iter().any(|s| n == *s) {
+        return true;
+    }
+    // credentials.json / credentials.yaml / credentials.txt 등 변형.
+    if n.starts_with("credentials.") {
         return true;
     }
     // .env.local, .env.production 등.
@@ -389,8 +399,13 @@ mod tests {
     #[test]
     fn sensitive_file_판정() {
         assert!(is_sensitive_file("id_rsa"));
+        assert!(is_sensitive_file("id_ed25519_sk"));
         assert!(is_sensitive_file(".env"));
         assert!(is_sensitive_file(".env.local"));
+        assert!(is_sensitive_file(".envrc"));
+        assert!(is_sensitive_file(".git-credentials"));
+        assert!(is_sensitive_file("credentials.yaml"));
+        assert!(is_sensitive_file(".pypirc"));
         assert!(is_sensitive_file("server.pem"));
         assert!(!is_sensitive_file(".env.example"));
         assert!(!is_sensitive_file("Cargo.toml"));

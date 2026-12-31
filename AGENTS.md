@@ -347,6 +347,9 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 229 — 설정 저장소 동시성 보강**:
   - `embed::save_last_embed_key`가 `config_mutation_lock` 안에서 load-modify-save 수행.
   - `mcp.rs` 설정 변경(`save_mcp_server`/`delete_mcp_server`/`mcp_install_recommended`/`mcp_install_presets`)을 `MCP_CONFIG_LOCK`으로 직렬화.
+- **Phase 230 — 민감 파일 판정 패턴 보강**:
+  - `path_guard::is_sensitive_file`: `.envrc`, `.git-credentials`, `.pypirc`, `.htpasswd`, `.dockercfg`, `id_ed25519_sk`/`id_ecdsa_sk`, `credentials.*` 변형 추가.
+  - `sensitive_file_판정` 회귀 테스트 갱신.
 - **검증 기준**: `cargo test --no-default-features` 533 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
