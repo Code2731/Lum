@@ -340,6 +340,8 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 226 — AI URL IPv6 zone-id 우회 차단**:
   - `is_blocked_metadata_host`가 `%25eth0`/`%eth0` zone/scope 식별자를 제거한 주소 본체로 메타데이터 판정.
   - `validate_ai_base_url` 메타데이터 우회 테스트에 zone-id 변형 추가.
+- **Phase 227 — Workspace·Script 저장소 동시성 직렬화**:
+  - `workspace.rs`/`scripts.rs`의 save/delete read-modify-write를 뮤텍스로 직렬화.
 - **검증 기준**: `cargo test --no-default-features` 533 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands

@@ -2,6 +2,16 @@ use crate::fs_atomic;
 use crate::platform;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+
+/// workspace 저장소 read-modify-write 직렬화 — 동시 저장/삭제 시 lost update 방지.
+static WORKSPACE_STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn store_lock() -> MutexGuard<'static, ()> {
+    WORKSPACE_STORE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
 
 fn workspace_path() -> PathBuf {
     platform::home_dir().join(".lum_workspaces.json")
@@ -86,6 +96,7 @@ pub fn save_workspace(
     tabs: Vec<WorkspaceTab>,
     active_tab_id: String,
 ) -> Result<Workspace, String> {
+    let _guard = store_lock();
     let now = unix_now();
     let mut store = load_store();
     let ws = Workspace {
@@ -107,6 +118,7 @@ pub fn list_workspaces() -> Result<Vec<Workspace>, String> {
 
 #[tauri::command]
 pub fn delete_workspace(id: String) -> Result<(), String> {
+    let _guard = store_lock();
     let mut store = load_store();
     store.workspaces.retain(|w| w.id != id);
     save_store(&store)

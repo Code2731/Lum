@@ -121,7 +121,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 - 셸 통합용 bash/zsh init 파일은 공용 `/tmp` 고정 경로 대신 사용자 홈의 `~/.lum_shell_init/`(Unix 0700) 아래에 원자 0600 파일로 생성합니다 — 다른 로컬 사용자의 파일 선점·교체를 방지합니다.
 - Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
 - Healing dataset append/export/rewrite(망각)와 ReAct 백업도 Unix에서 `0600` 파일·`0700` 디렉터리로 제한합니다. append는 `writeln!` 후 `sync_all`, export·rewrite와 백업 manifest는 `atomic_write`를 사용합니다.
-- Squad 저장소(`~/.lum_squads.json`)는 뮤텍스로 직렬화하고 `~/.lum_squads` 디렉터리를 Unix `0700`(`ensure_private_dir`)으로 생성합니다.
+- Squad(`~/.lum_squads.json`)·workspace(`~/.lum_workspaces.json`)·script(`~/.lum_scripts.json`) 저장소의 read-modify-write는 뮤텍스로 직렬화해 동시 저장/삭제 시 lost update를 방지합니다. `~/.lum_squads` 디렉터리는 Unix `0700`(`ensure_private_dir`)으로 생성합니다.
 - 음성 녹음 데이터도 Unix에서 `~/.lum_whisper`·`recordings` 디렉터리를 `0700`, 녹음 WAV와 기본 훅 템플릿 파일을 `0600`으로 생성합니다.
 - Whisper 모델 저장 폴더(`~/.lum_whisper/models`)도 Unix `0700`으로 제한하고, `.part-*` 임시 모델 파일은 생성 시점부터 `0600`으로 만들어 flush·`fsync` 후 rename합니다. 실패·rename 실패 시 임시 파일을 삭제합니다.
 - 설정 파일 손상 시 `.bak` 백업으로 복구합니다.
