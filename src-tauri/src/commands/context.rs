@@ -125,7 +125,8 @@ fn append_dir_inner(dir: &Path, buf: &mut String, total: &mut usize, depth: usiz
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let visible: Vec<_> = entries
+    // 상한+1개만 지연 수집해 거대한 디렉토리에서도 전체 엔트리를 Vec에 올리지 않는다.
+    let mut entries: Vec<_> = entries
         .flatten()
         .filter(|e| {
             !e.file_name()
@@ -133,9 +134,12 @@ fn append_dir_inner(dir: &Path, buf: &mut String, total: &mut usize, depth: usiz
                 .map(|s| s.starts_with('.'))
                 .unwrap_or(false)
         })
+        .take(MAX_CONTEXT_DIR_ENTRIES + 1)
         .collect();
-    let truncated = visible.len() > MAX_CONTEXT_DIR_ENTRIES;
-    let mut entries: Vec<_> = visible.into_iter().take(MAX_CONTEXT_DIR_ENTRIES).collect();
+    let truncated = entries.len() > MAX_CONTEXT_DIR_ENTRIES;
+    if truncated {
+        entries.truncate(MAX_CONTEXT_DIR_ENTRIES);
+    }
     entries.sort_by_key(|e| (e.path().is_dir(), e.file_name()));
     for entry in entries {
         if *total >= MAX_CTX_CHARS {
