@@ -37,7 +37,7 @@ AI 에이전트(ReAct)의 쓰기 도구는 `validate_safe_path`를 단일 게이
 - `cwd`를 canonicalize한 뒤 **그 하위 경로만** 허용 (`..` 정규화 후 prefix 검사).
 - 신규 파일도 검증되도록 **부모 디렉터리만** canonicalize하고 파일명은 그대로 결합.
 - 마지막 컴포넌트가 심볼릭 링크면 거부 — 링크를 통한 외부 쓰기 차단.
-- 최종 파일명에도 `path_guard::validate_single_component`를 적용해 Windows ADS(`file:stream`), `:`·제어문자·`.`/`..` 같은 위험한 이름을 ReAct·`edit_apply` 쓰기 경로에서 거부합니다.
+- 최종 파일명에도 `path_guard::validate_single_component`를 적용해 Windows ADS(`file:stream`), `:`·제어문자·`.`/`..`·후행 점/공백·Windows 예약 이름(`CON`, `NUL.txt`, `COM1` 등)을 ReAct·`edit_apply` 쓰기 경로와 모델 폴더 삭제 경로에서 거부합니다.
 - 금지 prefix: `.git`, `node_modules`, `target`, `dist`, `build` 및 `.lum_*` 내부 데이터 경로.
 - 민감 파일(`.env`, `.env.*`, `.envrc`, `id_rsa`, `id_*_sk`, `*.pem`/`*.key`/`*.p12`/`*.pfx`, `credentials`/`credentials.*`, `.npmrc`, `.pypirc`, `.git-credentials`, `.htpasswd`, `.dockercfg` 등)은 `read_file`뿐 아니라 **쓰기/패치/삭제 도구도 거부**합니다(`path_guard::is_sensitive_file`). `.env.example`/`.env.sample`/`.env.template` 템플릿은 허용됩니다.
 - 공용 가드(`src-tauri/src/path_guard.rs`)는 읽기 컨텍스트·MCP·SSH 등 다른 경로에도 동일한 경계를 적용합니다.
@@ -248,7 +248,7 @@ npm run audit:rust
 
 주요 가드:
 - `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크/민감 파일 쓰기·삭제 차단
-- `path_guard::tests` — 안전한 자식 디렉터리 준비/존재 디렉터리 경계 검증/상대 경로 검증, symlink 탈출 거부(Unix)
+- `path_guard::tests` — 안전한 자식 디렉터리 준비/존재 디렉터리 경계 검증/상대 경로 검증, symlink 탈출 거부(Unix), Windows 예약어/제어문자/후행 점·공백 거부
 - `commands::context::tests` — `read_path_for_context` 민감 파일 제외 및 프로젝트 밖 symlink 차단, `read_text_file` 민감 파일/symlink 거부
 - `commands::scip::tests` — `.lum_scip` 파일/symlink(Unix) 시 인덱스 미탐지·외부 미생성
 - `healing_dataset::tests` — export 경로 홈 하위·비민감·비탈출 검증

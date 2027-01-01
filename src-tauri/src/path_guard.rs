@@ -97,6 +97,29 @@ pub fn validate_single_component(name: &str) -> Result<(), String> {
     if name.contains('\0') {
         return Err("NUL 문자는 허용되지 않습니다".to_string());
     }
+    if name.chars().any(|c| c.is_control()) {
+        return Err("제어문자는 허용되지 않습니다".to_string());
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return Err(format!(
+            "후행 점/공백이 있는 이름은 허용되지 않습니다: {name}"
+        ));
+    }
+    // Windows 예약 디바이스 이름(CON/NUL/COM1…)은 확장자가 붙어도 예약된다.
+    const RESERVED_WINDOWS_NAMES: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "COM2", "COM3", "COM4", "COM5",
+        "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7",
+        "LPT8", "LPT9",
+    ];
+    let base = trimmed
+        .split('.')
+        .next()
+        .unwrap_or(trimmed)
+        .trim()
+        .to_ascii_uppercase();
+    if RESERVED_WINDOWS_NAMES.contains(&base.as_str()) {
+        return Err(format!("Windows 예약 이름은 허용되지 않습니다: {name}"));
+    }
     Ok(())
 }
 
@@ -323,7 +346,14 @@ mod tests {
         assert!(validate_single_component("a\\b").is_err());
         assert!(validate_single_component("C:evil").is_err());
         assert!(validate_single_component("").is_err());
+        assert!(validate_single_component("CON").is_err());
+        assert!(validate_single_component("NUL.txt").is_err());
+        assert!(validate_single_component("COM1.log").is_err());
+        assert!(validate_single_component("file.").is_err());
+        assert!(validate_single_component("file ").is_err());
+        assert!(validate_single_component("a\u{0007}b").is_err());
         assert!(validate_single_component("Qwen--Qwen3-8B").is_ok());
+        assert!(validate_single_component("normal.txt").is_ok());
     }
 
     #[test]
