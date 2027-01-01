@@ -288,6 +288,12 @@ fn safe_path(cwd: &str, file: &str) -> Result<PathBuf> {
         base.join(file)
     };
 
+    let requested_name = target
+        .file_name()
+        .ok_or_else(|| LumError::Security("파일명 추출 실패".into()))?
+        .to_string_lossy();
+    crate::path_guard::validate_single_component(&requested_name).map_err(LumError::Security)?;
+
     if let Ok(meta) = std::fs::symlink_metadata(&target) {
         if meta.file_type().is_symlink() {
             return Err(LumError::Security(format!(
@@ -559,6 +565,15 @@ bar
         .await;
         assert!(env_err.is_err());
         assert!(!cwd.join(".env").exists());
+
+        let ads_err = apply_edit_block(
+            cwd.to_string_lossy().into_owned(),
+            "evil.txt:stream".into(),
+            "".into(),
+            "x".into(),
+        )
+        .await;
+        assert!(ads_err.is_err());
 
         let cred_err = apply_edit_block(
             cwd.to_string_lossy().into_owned(),

@@ -3049,6 +3049,10 @@ fn validate_safe_path(path: &str, cwd: &str) -> std::result::Result<PathBuf, Str
     let file_name = resolved
         .file_name()
         .ok_or_else(|| format!("파일명을 알 수 없습니다: {}", resolved.display()))?;
+    let name = file_name.to_string_lossy();
+    // Windows ADS(`file:stream`)·제어문자 등 위험한 파일명 거부.
+    crate::path_guard::validate_single_component(&name)
+        .map_err(|e| format!("잘못된 파일명: {e}"))?;
     let abs = canonical_parent.join(file_name);
     // 마지막 파일 링크도 거부해야 부모 경계 검사로 외부 쓰기를 막을 수 있다.
     match std::fs::symlink_metadata(&abs) {
@@ -3085,7 +3089,6 @@ fn validate_safe_path(path: &str, cwd: &str) -> std::result::Result<PathBuf, Str
     }
 
     // read_file과 동일하게 민감 파일(.env·키·자격증명)은 쓰기/패치/삭제도 차단.
-    let name = file_name.to_string_lossy();
     if crate::path_guard::is_sensitive_file(&name) {
         return Err(format!(
             "민감한 파일(키/자격증명/환경변수)은 ReAct 쓰기/삭제 도구로 수정할 수 없습니다: {name}"
@@ -6213,6 +6216,13 @@ fn sample() {}
         // ../../../ 로 cwd 밖으로 나가려는 시도 — canonicalize 후 prefix 검사에서 막혀야 함.
         let r = validate_safe_path("../../../etc/passwd", &td.cwd());
         assert!(r.is_err(), "traversal은 거부되어야 함: {:?}", r);
+    }
+
+    #[test]
+    fn validate_safe_path_거부_ads_콜론() {
+        let td = TempDir::new("safe_ads");
+        assert!(validate_safe_path("evil.txt:stream", &td.cwd()).is_err());
+        assert!(validate_safe_path(".git:stream", &td.cwd()).is_err());
     }
 
     #[test]

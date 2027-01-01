@@ -356,7 +356,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 232 — Healing dataset export 경로 경계**:
   - `export_healing_dataset`의 사용자 지정 `output_path`를 홈 디렉터리 하위의 비민감·비심링크 파일로 제한(`resolve_export_path`).
   - 회귀 가드 1건 추가(기본 경로/홈 상대 경로/홈 밖·민감 파일 거부).
-- **검증 기준**: `cargo test --no-default-features` 534 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 233 — 파일명 ADS/콜론 거부**:
+  - ReAct `validate_safe_path`·`edit_apply::safe_path`가 최종 파일명에 `path_guard::validate_single_component` 적용(Windows ADS `file:stream`, `:` 등 거부).
+  - 회귀 가드 추가(ReAct `evil.txt:stream`/`.git:stream`, edit_apply `evil.txt:stream`).
+- **검증 기준**: `cargo test --no-default-features` 535 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

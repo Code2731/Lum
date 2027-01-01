@@ -37,6 +37,7 @@ AI 에이전트(ReAct)의 쓰기 도구는 `validate_safe_path`를 단일 게이
 - `cwd`를 canonicalize한 뒤 **그 하위 경로만** 허용 (`..` 정규화 후 prefix 검사).
 - 신규 파일도 검증되도록 **부모 디렉터리만** canonicalize하고 파일명은 그대로 결합.
 - 마지막 컴포넌트가 심볼릭 링크면 거부 — 링크를 통한 외부 쓰기 차단.
+- 최종 파일명에도 `path_guard::validate_single_component`를 적용해 Windows ADS(`file:stream`), `:`·제어문자·`.`/`..` 같은 위험한 이름을 ReAct·`edit_apply` 쓰기 경로에서 거부합니다.
 - 금지 prefix: `.git`, `node_modules`, `target`, `dist`, `build` 및 `.lum_*` 내부 데이터 경로.
 - 민감 파일(`.env`, `.env.*`, `.envrc`, `id_rsa`, `id_*_sk`, `*.pem`/`*.key`/`*.p12`/`*.pfx`, `credentials`/`credentials.*`, `.npmrc`, `.pypirc`, `.git-credentials`, `.htpasswd`, `.dockercfg` 등)은 `read_file`뿐 아니라 **쓰기/패치/삭제 도구도 거부**합니다(`path_guard::is_sensitive_file`). `.env.example`/`.env.sample`/`.env.template` 템플릿은 허용됩니다.
 - 공용 가드(`src-tauri/src/path_guard.rs`)는 읽기 컨텍스트·MCP·SSH 등 다른 경로에도 동일한 경계를 적용합니다.
@@ -264,7 +265,7 @@ npm run audit:rust
 - `save_config_*` — 원자 저장/백업 복구, `load_config` 상한 초과 파일 기본값 폴백
 - `fs_atomic::tests` — 원자 쓰기 잔여물 없음, Unix 0700/0600 권한, 상한 텍스트 읽기(`read_text_limited`) 크기/UTF-8 검증, 다운로드 임시 파일 고유명/`create_new`/0600 검증
 - `react_agent_undo_*` — 백업/복원 정합성, `format_dir_entries` 목록 항목/바이트 상한, manifest 복원 traversal 거부
-- `edit_apply::tests` — 민감 파일/기존 symlink 편집 거부
+- `edit_apply::tests` — 민감 파일/기존 symlink/ADS 콜론 파일명 편집 거부
 - `sandbox::tests` — 차단/위험/경고/안전 명령 분류 및 우회 패턴(`rm -fr /`, 파이프→셸, fork bomb, `chmod -R 777 /`, 디스크 파괴 도구 등)
 - `audio::tests` — 보이스 훅 env 명령 안전 게이트 및 스크립트 경로 경계(외부/하위/심볼릭 링크) + Whisper 다운로드 HTTPS 리다이렉트/크기 상한
 - `test_runner::tests` — 악성 `scripts.test` 자동 감지 제외, 위험한 사용자 지정 테스트 명령 거부
