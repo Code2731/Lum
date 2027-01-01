@@ -353,7 +353,10 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 231 — Skills 저장소 동시성 직렬화**:
   - `SKILL_STORE_LOCK`으로 `skill_save`/`skill_delete`/`skill_record_use` read-modify-write 직렬화.
   - `find_relevant_skills` 임베딩 캐시 쓰기는 최신 store에 임베딩만 병합해 동시 저장 skill 유실 방지.
-- **검증 기준**: `cargo test --no-default-features` 533 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 232 — Healing dataset export 경로 경계**:
+  - `export_healing_dataset`의 사용자 지정 `output_path`를 홈 디렉터리 하위의 비민감·비심링크 파일로 제한(`resolve_export_path`).
+  - 회귀 가드 1건 추가(기본 경로/홈 상대 경로/홈 밖·민감 파일 거부).
+- **검증 기준**: `cargo test --no-default-features` 534 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

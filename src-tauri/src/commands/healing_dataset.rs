@@ -278,12 +278,64 @@ fn record_to_chatml(rec: &HealingRecord) -> serde_json::Value {
     })
 }
 
-fn default_export_path(format: &str) -> PathBuf {
+fn default_export_path_in(home: &std::path::Path, format: &str) -> PathBuf {
     let filename = match format {
         "chatml" => ".lum_healing_export.chatml.jsonl",
         _ => ".lum_healing_export.jsonl",
     };
-    platform::home_dir().join(filename)
+    home.join(filename)
+}
+
+/// 사용자 지정 export 경로를 홈 디렉터리 하위의 비민감·비심링크 파일로 제한한다.
+fn resolve_export_path(
+    home: &std::path::Path,
+    format: &str,
+    output_path: Option<String>,
+) -> Result<PathBuf> {
+    let Some(raw) = output_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(default_export_path_in(home, format));
+    };
+    let canonical_home = std::fs::canonicalize(home)
+        .map_err(|e| LumError::Security(format!("홈 디렉터리 해석 실패: {e}")))?;
+    let requested = PathBuf::from(&raw);
+    let candidate = if requested.is_absolute() {
+        requested
+    } else {
+        home.join(requested)
+    };
+    let file_name = candidate
+        .file_name()
+        .ok_or_else(|| LumError::Security("export 파일명이 없습니다".into()))?;
+    if file_name
+        .to_str()
+        .map(crate::path_guard::is_sensitive_file)
+        .unwrap_or(false)
+    {
+        return Err(LumError::Security(format!(
+            "민감한 파일명으로 export할 수 없습니다: {}",
+            file_name.to_string_lossy()
+        )));
+    }
+    let parent = candidate
+        .parent()
+        .ok_or_else(|| LumError::Security("export 부모 디렉터리가 없습니다".into()))?;
+    let canonical_parent = std::fs::canonicalize(parent)
+        .map_err(|e| LumError::Security(format!("export 디렉터리 해석 실패: {e}")))?;
+    crate::path_guard::ensure_within(&canonical_home, &canonical_parent)
+        .map_err(LumError::Security)?;
+    let target = canonical_parent.join(file_name);
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() {
+            return Err(LumError::Security(format!(
+                "심볼릭 링크 파일로 export할 수 없습니다: {}",
+                target.display()
+            )));
+        }
+    }
+    Ok(target)
 }
 
 /// dataset을 학습 가능한 형식으로 변환해 별도 파일에 저장.
@@ -334,10 +386,7 @@ pub fn export_healing_dataset(
         }
     }
 
-    let path = output_path
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| default_export_path(&format));
+    let path = resolve_export_path(&platform::home_dir(), &format, output_path)?;
     crate::fs_atomic::atomic_write_str(&path, &buf)
         .map_err(|e| LumError::Io(format!("export 쓰기 실패: {e}")))?;
     Ok((count, path.to_string_lossy().to_string()))
@@ -364,6 +413,50 @@ mod tests {
             embedding: Vec::new(),
             failure_reason: None,
         }
+    }
+
+    #[test]
+    fn resolve_export_path는_홈_하위_비민감_파일만_허용한다() {
+        let home = std::env::temp_dir().join(format!(
+            "lum_export_guard_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&home).unwrap();
+        let default_path = resolve_export_path(&home, "chatml", None).unwrap();
+        assert!(default_path.ends_with(".lum_healing_export.chatml.jsonl"));
+
+        let custom = resolve_export_path(&home, "jsonl", Some("my-export.jsonl".into())).unwrap();
+        assert_eq!(
+            custom,
+            std::fs::canonicalize(&home)
+                .unwrap()
+                .join("my-export.jsonl")
+        );
+        assert!(resolve_export_path(&home, "jsonl", Some("../escape.jsonl".into())).is_err());
+        assert!(resolve_export_path(&home, "jsonl", Some(".env".into())).is_err());
+        assert!(resolve_export_path(&home, "jsonl", Some("credentials.json".into())).is_err());
+
+        let outside = std::env::temp_dir().join(format!(
+            "lum_export_outside_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&outside).unwrap();
+        assert!(resolve_export_path(
+            &home,
+            "jsonl",
+            Some(outside.join("x.jsonl").to_string_lossy().into_owned())
+        )
+        .is_err());
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

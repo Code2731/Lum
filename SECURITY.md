@@ -120,7 +120,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 - HuggingFace 모델 다운로드(`mistral_setup`, `models`)는 고유한 숨김 임시 파일(`temp_sibling_path`)을 `create_new` + Unix `0600`(`create_private_new_file`)으로 생성해 기존 파일/심볼릭 링크를 따르지 않고, 스트리밍 → `Content-Length` 일치 검증(`http_client::verify_download_complete`) → `fsync` → `rename`으로 교체합니다. 실패/취소 시 임시 파일·미완성 모델 디렉터리·취소 맵을 정리해 부분·손상 파일이 캐시된 모델로 로드되지 않습니다.
 - 셸 통합용 bash/zsh init 파일은 공용 `/tmp` 고정 경로 대신 사용자 홈의 `~/.lum_shell_init/`(Unix 0700) 아래에 원자 0600 파일로 생성합니다 — 다른 로컬 사용자의 파일 선점·교체를 방지합니다.
 - Unix에서는 임시/최종 파일 권한을 `0600`으로 설정.
-- Healing dataset append/export/rewrite(망각)와 ReAct 백업도 Unix에서 `0600` 파일·`0700` 디렉터리로 제한합니다. append는 `writeln!` 후 `sync_all`, export·rewrite와 백업 manifest는 `atomic_write`를 사용합니다.
+- Healing dataset append/export/rewrite(망각)와 ReAct 백업도 Unix에서 `0600` 파일·`0700` 디렉터리로 제한합니다. append는 `writeln!` 후 `sync_all`, export·rewrite와 백업 manifest는 `atomic_write`를 사용합니다. export의 사용자 지정 `output_path`는 홈 디렉터리 하위의 비민감·비심링크 파일로 제한합니다.
 - Squad(`~/.lum_squads.json`)·workspace(`~/.lum_workspaces.json`)·script(`~/.lum_scripts.json`)·skills(`~/.lum_skills.json`) 저장소의 read-modify-write는 뮤텍스로 직렬화해 동시 저장/삭제 시 lost update를 방지합니다. skills 임베딩 캐시 쓰기는 최신 캐시에 임베딩만 병합합니다. `~/.lum_squads` 디렉터리는 Unix `0700`(`ensure_private_dir`)으로 생성합니다.
 - 음성 녹음 데이터도 Unix에서 `~/.lum_whisper`·`recordings` 디렉터리를 `0700`, 녹음 WAV와 기본 훅 템플릿 파일을 `0600`으로 생성합니다.
 - Whisper 모델 저장 폴더(`~/.lum_whisper/models`)도 Unix `0700`으로 제한하고, `.part-*` 임시 모델 파일은 생성 시점부터 `0600`으로 만들어 flush·`fsync` 후 rename합니다. 실패·rename 실패 시 임시 파일을 삭제합니다.
@@ -250,6 +250,7 @@ npm run audit:rust
 - `path_guard::tests` — 안전한 자식 디렉터리 준비/존재 디렉터리 경계 검증/상대 경로 검증, symlink 탈출 거부(Unix)
 - `commands::context::tests` — `read_path_for_context` 민감 파일 제외 및 프로젝트 밖 symlink 차단, `read_text_file` 민감 파일/symlink 거부
 - `commands::scip::tests` — `.lum_scip` 파일/symlink(Unix) 시 인덱스 미탐지·외부 미생성
+- `healing_dataset::tests` — export 경로 홈 하위·비민감·비탈출 검증
 - `validate_ai_base_url_*` — 스킴/메타데이터 차단(IPv6 zone/scope·mapped·후행 점·10/16진 IPv4 변형 포함)
 - `http_client::tests` — AI 클라이언트 302 리다이렉트 미추적 + 공용 HTTPS 리다이렉트 정책(HTTP/메타데이터 차단) + 스트리밍 응답 1MB 상한(`Content-Length` 누락/거짓에도 강제) + AI 스트림 누적 상한(`account_stream_bytes`) + 다운로드 길이 불일치 검증
 - `models::tests` — HF 파일 경로 traversal 거부 + HF HTTP 코드 분류
