@@ -163,7 +163,10 @@ pub fn safe_relative_join(base: &Path, rel: &str) -> Result<PathBuf, String> {
     }
     for comp in rel_path.components() {
         match comp {
-            Component::Normal(_) => {}
+            Component::Normal(seg) => {
+                let seg = seg.to_string_lossy();
+                validate_single_component(&seg)?;
+            }
             _ => return Err(format!("허용되지 않는 경로 요소: {rel}")),
         }
     }
@@ -371,6 +374,10 @@ mod tests {
         assert!(safe_relative_join(base, "../evil").is_err());
         assert!(safe_relative_join(base, "/etc/passwd").is_err());
         assert!(safe_relative_join(base, "a\\b").is_err());
+        assert!(safe_relative_join(base, "CON").is_err());
+        assert!(safe_relative_join(base, "dir/NUL.txt").is_err());
+        assert!(safe_relative_join(base, "a\u{0007}b").is_err());
+        assert!(safe_relative_join(base, "a./b").is_err());
         assert!(safe_relative_join(base, "a/b.txt").is_ok());
     }
 

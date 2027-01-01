@@ -38,6 +38,7 @@ AI 에이전트(ReAct)의 쓰기 도구는 `validate_safe_path`를 단일 게이
 - 신규 파일도 검증되도록 **부모 디렉터리만** canonicalize하고 파일명은 그대로 결합.
 - 마지막 컴포넌트가 심볼릭 링크면 거부 — 링크를 통한 외부 쓰기 차단.
 - 최종 파일명에도 `path_guard::validate_single_component`를 적용해 Windows ADS(`file:stream`), `:`·제어문자·`.`/`..`·후행 점/공백·Windows 예약 이름(`CON`, `NUL.txt`, `COM1` 등)을 ReAct·`edit_apply` 쓰기 경로와 모델 폴더 삭제 경로에서 거부합니다.
+- HF 파일 경로·manifest 상대 경로를 결합하는 `safe_relative_join`도 각 경로 구성요소에 `validate_single_component`를 적용해 예약 이름·제어문자·후행 점/공백을 거부합니다.
 - 금지 prefix: `.git`, `node_modules`, `target`, `dist`, `build` 및 `.lum_*` 내부 데이터 경로.
 - 민감 파일(`.env`, `.env.*`, `.envrc`, `id_rsa`, `id_*_sk`, `*.pem`/`*.key`/`*.p12`/`*.pfx`, `credentials`/`credentials.*`, `.npmrc`, `.pypirc`, `.git-credentials`, `.htpasswd`, `.dockercfg` 등)은 `read_file`뿐 아니라 **쓰기/패치/삭제 도구도 거부**합니다(`path_guard::is_sensitive_file`). `.env.example`/`.env.sample`/`.env.template` 템플릿은 허용됩니다.
 - 공용 가드(`src-tauri/src/path_guard.rs`)는 읽기 컨텍스트·MCP·SSH 등 다른 경로에도 동일한 경계를 적용합니다.

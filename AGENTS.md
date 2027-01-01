@@ -362,6 +362,9 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 234 — 파일/폴더명 Windows 예약어·제어문자 거부**:
   - `path_guard::validate_single_component`에 제어문자, 후행 점/공백, Windows 예약 디바이스 이름(`CON`/`NUL`/`COM1`/`LPT1` 등, 확장자 포함) 거부 추가.
   - `single_component_거부` 테스트 확장.
+- **Phase 235 — 상대 경로 구성요소 검증 강화**:
+  - `path_guard::safe_relative_join`이 각 `Component::Normal` 세그먼트에 `validate_single_component` 적용(예약 이름/제어문자/후행 점·공백 거부).
+  - `safe_relative_join_거부_traversal` 테스트 확장.
 - **검증 기준**: `cargo test --no-default-features` 535 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
