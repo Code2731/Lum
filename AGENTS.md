@@ -365,6 +365,9 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 235 — 상대 경로 구성요소 검증 강화**:
   - `path_guard::safe_relative_join`이 각 `Component::Normal` 세그먼트에 `validate_single_component` 적용(예약 이름/제어문자/후행 점·공백 거부).
   - `safe_relative_join_거부_traversal` 테스트 확장.
+- **Phase 236 — SSH 인자 제어문자·key_path 검증**:
+  - `validate_ssh_arg`에 `is_control()` 거부 추가, `validate_ssh_key_path`(빈 값/제어문자 거부) 추가 및 `spawn_ssh_pty`에서 검증.
+  - `ssh_arg_구분자_공백_거부` 테스트 확장.
 - **검증 기준**: `cargo test --no-default-features` 535 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands

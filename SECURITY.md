@@ -77,7 +77,7 @@ AI 컨텍스트 수집(`commands/context.rs`)도 민감 파일(`.env`, `credenti
 - MCP 호출은 `mcp:<server>/<tool>` 단위 화이트리스트로 검사합니다.
 - `"mcp"` 단독 승인은 하위 호환용이며, 가능한 한 `mcp:server/tool` 형태를 사용하세요.
 - 활성화된 서버의 도구만 시스템 프롬프트에 나열되고 호출됩니다.
-- MCP 서버 인자·SSH 인자는 셸 인젝션을 막기 위해 검증/인용됩니다.
+- MCP 서버 인자·SSH 인자는 셸 인젝션을 막기 위해 검증/인용됩니다. SSH `username`/`host`는 공백·모든 제어문자·`-` 시작·`@`·`/`·`\`를 거부하고, `key_path`도 빈 문자열/제어문자를 거부합니다.
 - MCP stdout 한 줄은 8MB, stderr 한 줄은 16KB 상한으로 읽고 stderr는 최근 20줄만 보관합니다. `~/.lum_mcp.json` 로드도 4MB 상한을 둡니다.
 - `lum-mcp-server` 바이너리는 stdin 요청 한 줄을 16MB 상한(`read_line_capped`)으로 읽고, `list_directory` 응답은 최대 2000개 항목·512KB로 제한합니다.
 - 추천 MCP 서버 설치 시 실행 파일 확인(`command_exists`)은 `output_capped_tokio`로 5초 타임아웃·64KB 출력 상한을 적용해 비정상 실행 파일이 UI를 무한 대기시키지 않게 합니다.

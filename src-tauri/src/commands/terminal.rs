@@ -400,10 +400,20 @@ fn validate_ssh_arg(label: &str, value: &str) -> Result<()> {
             "SSH {label}에 허용되지 않는 문자가 있습니다"
         )));
     }
-    if v.chars().any(|c| c.is_whitespace() || c == '\0') {
+    if v.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(LumError::Security(format!(
             "SSH {label}에 공백/제어문자가 포함될 수 없습니다"
         )));
+    }
+    Ok(())
+}
+
+fn validate_ssh_key_path(value: &str) -> Result<()> {
+    let v = value.trim();
+    if v.is_empty() || v.chars().any(|c| c.is_control()) {
+        return Err(LumError::Security(
+            "SSH key_path가 비어 있거나 제어문자를 포함합니다".into(),
+        ));
     }
     Ok(())
 }
@@ -425,6 +435,9 @@ pub async fn spawn_ssh_pty(
     // `user@host`를 단일 인자로 넘기므로 두 값 모두 검증해야 옵션 주입을 막을 수 있다.
     validate_ssh_arg("username", &username)?;
     validate_ssh_arg("host", &host)?;
+    if let Some(ref key) = key_path {
+        validate_ssh_key_path(key)?;
+    }
     {
         let ptys = state
             .ptys
@@ -565,7 +578,10 @@ pub fn get_completions(cwd: String, partial: String) -> Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{shell_init_root, validate_ssh_arg, write_bash_init_file, write_zsh_zdotdir_files};
+    use super::{
+        shell_init_root, validate_ssh_arg, validate_ssh_key_path, write_bash_init_file,
+        write_zsh_zdotdir_files,
+    };
 
     #[test]
     fn ssh_arg_정상값_허용() {
@@ -585,7 +601,11 @@ mod tests {
         assert!(validate_ssh_arg("username", "a@b").is_err());
         assert!(validate_ssh_arg("host", "a/b").is_err());
         assert!(validate_ssh_arg("host", "a b").is_err());
+        assert!(validate_ssh_arg("host", "a\u{0001}b").is_err());
         assert!(validate_ssh_arg("host", "").is_err());
+        assert!(validate_ssh_key_path("").is_err());
+        assert!(validate_ssh_key_path("/home/user/.ssh/id_ed25519").is_ok());
+        assert!(validate_ssh_key_path("key\u{0001}").is_err());
     }
 
     #[test]
