@@ -368,7 +368,11 @@ LUM (Local Universal Machine) — Warp 스타일 블록 기반 AI 터미널 에�
 - **Phase 236 — SSH 인자 제어문자·key_path 검증**:
   - `validate_ssh_arg`에 `is_control()` 거부 추가, `validate_ssh_key_path`(빈 값/제어문자 거부) 추가 및 `spawn_ssh_pty`에서 검증.
   - `ssh_arg_구분자_공백_거부` 테스트 확장.
-- **검증 기준**: `cargo test --no-default-features` 535 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
+- **Phase 237 — 민감 디렉터리 컴포넌트 차단**:
+  - `path_guard::is_sensitive_dir`/`has_sensitive_path_component` 추가(`.ssh`/`.aws`/`.kube`/`.docker`/`.gnupg`/`.azure`/`.gcloud` + 민감 파일명).
+  - 컨텍스트 수집(`context.rs`)·ReAct `read_file`·`lum-mcp-server` `read_file`/`read_file_lines`에 적용.
+  - 회귀 가드 1건 추가.
+- **검증 기준**: `cargo test --no-default-features` 536 + 19, `npx vitest run` 2,198, Playwright 32/32, `tsc`/`lint`/`fmt`/`build`/`check:bundle`, `npm audit` 0, `npm run audit:rust` 신규 0, `npm run check:workflows`.
 
 ## Build & Dev Commands
 

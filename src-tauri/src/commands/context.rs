@@ -66,11 +66,9 @@ fn append_file(path: &Path, buf: &mut String, total: &mut usize) {
     {
         return;
     }
-    // .env·credentials·키 파일 같은 민감 파일은 AI 컨텍스트(클라우드 전송 포함)에서 제외.
-    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-        if crate::path_guard::is_sensitive_file(name) {
-            return;
-        }
+    // .env·credentials·키 파일과 .ssh/.aws/.kube 등 민감 디렉터리는 AI 컨텍스트에서 제외.
+    if crate::path_guard::has_sensitive_path_component(path) {
+        return;
     }
     let ext = path
         .extension()
@@ -119,7 +117,7 @@ fn append_dir_inner(dir: &Path, buf: &mut String, total: &mut usize, depth: usiz
         return;
     }
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if SKIP_DIRS.contains(&name) {
+    if SKIP_DIRS.contains(&name) || crate::path_guard::has_sensitive_path_component(dir) {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {

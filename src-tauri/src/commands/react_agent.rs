@@ -2759,12 +2759,14 @@ fn read_file_tool(path: &str, cwd: &str) -> String {
         Ok(p) => p,
         Err(e) => return format!("파일 읽기 거부: {e}"),
     };
-    if let Some(name) = safe.file_name().and_then(|n| n.to_str()) {
-        if crate::path_guard::is_sensitive_file(name) {
-            return format!(
-                "파일 읽기 거부: 민감한 파일(키/자격증명/환경변수)은 읽을 수 없습니다: {name}"
-            );
-        }
+    if crate::path_guard::has_sensitive_path_component(&safe) {
+        let name = safe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("(민감 파일)");
+        return format!(
+            "파일 읽기 거부: 민감한 파일(키/자격증명/환경변수)은 읽을 수 없습니다: {name}"
+        );
     }
     if let Ok(meta) = std::fs::metadata(&safe) {
         if meta.len() > MAX_TOOL_READ_BYTES {

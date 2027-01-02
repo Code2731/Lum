@@ -47,6 +47,27 @@ const SENSITIVE_FILE_NAMES: &[&str] = &[
 /// 읽기 금지 확장자(소문자).
 const SENSITIVE_EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx"];
 
+/// 자격증명/키 저장소로 통상 쓰이는 민감 디렉터리 이름(소문자).
+const SENSITIVE_DIR_NAMES: &[&str] = &[
+    ".ssh", ".aws", ".kube", ".docker", ".gnupg", ".azure", ".gcloud",
+];
+
+/// 민감 디렉터리 이름인지 판정.
+pub fn is_sensitive_dir(name: &str) -> bool {
+    SENSITIVE_DIR_NAMES.contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// 경로의 어느 컴포넌트라도 민감 파일/민감 디렉터리이면 true.
+pub fn has_sensitive_path_component(path: &Path) -> bool {
+    path.components().any(|comp| match comp {
+        Component::Normal(seg) => {
+            let seg = seg.to_string_lossy();
+            is_sensitive_dir(&seg) || is_sensitive_file(&seg)
+        }
+        _ => false,
+    })
+}
+
 /// cwd 기준 첫 컴포넌트가 금지 목록이거나 `.lum_` 내부면 true.
 pub fn is_forbidden_first_component(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
@@ -400,6 +421,26 @@ mod tests {
         assert!(resolve_existing_dir_under(&root, &root).is_err());
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn has_sensitive_path_component_는_민감_디렉터리와_파일을_잡는다() {
+        assert!(has_sensitive_path_component(Path::new(
+            "/home/u/.ssh/id_rsa"
+        )));
+        assert!(has_sensitive_path_component(Path::new(
+            "/home/u/project/.aws/config"
+        )));
+        assert!(has_sensitive_path_component(Path::new(
+            "C:/Users/u/.kube/config"
+        )));
+        assert!(has_sensitive_path_component(Path::new(
+            "/home/u/project/.env"
+        )));
+        assert!(!has_sensitive_path_component(Path::new(
+            "/home/u/project/src/main.rs"
+        )));
+        assert!(is_sensitive_dir(".DOCKER"));
     }
 
     #[test]

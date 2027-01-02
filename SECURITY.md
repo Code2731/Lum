@@ -41,6 +41,7 @@ AI 에이전트(ReAct)의 쓰기 도구는 `validate_safe_path`를 단일 게이
 - HF 파일 경로·manifest 상대 경로를 결합하는 `safe_relative_join`도 각 경로 구성요소에 `validate_single_component`를 적용해 예약 이름·제어문자·후행 점/공백을 거부합니다.
 - 금지 prefix: `.git`, `node_modules`, `target`, `dist`, `build` 및 `.lum_*` 내부 데이터 경로.
 - 민감 파일(`.env`, `.env.*`, `.envrc`, `id_rsa`, `id_*_sk`, `*.pem`/`*.key`/`*.p12`/`*.pfx`, `credentials`/`credentials.*`, `.npmrc`, `.pypirc`, `.git-credentials`, `.htpasswd`, `.dockercfg` 등)은 `read_file`뿐 아니라 **쓰기/패치/삭제 도구도 거부**합니다(`path_guard::is_sensitive_file`). `.env.example`/`.env.sample`/`.env.template` 템플릿은 허용됩니다.
+- `.ssh`·`.aws`·`.kube`·`.docker`·`.gnupg`·`.azure`·`.gcloud` 같이 자격증명 저장소로 쓰이는 민감 디렉터리 컴포넌트도 `path_guard::has_sensitive_path_component`로 차단해 컨텍스트·ReAct `read_file`·`lum-mcp-server` 읽기에서 제외합니다.
 - 공용 가드(`src-tauri/src/path_guard.rs`)는 읽기 컨텍스트·MCP·SSH 등 다른 경로에도 동일한 경계를 적용합니다.
 
 RAG 컨텍스트(`rag_context_for_file`)는 `.env`·키 파일 등 민감 파일을 제외하고 파일당 2MB 상한을 둡니다.
@@ -249,7 +250,7 @@ npm run audit:rust
 
 주요 가드:
 - `validate_safe_path_*` — cwd 외부/traversal/금지 prefix/심볼릭 링크/민감 파일 쓰기·삭제 차단
-- `path_guard::tests` — 안전한 자식 디렉터리 준비/존재 디렉터리 경계 검증/상대 경로 검증, symlink 탈출 거부(Unix), Windows 예약어/제어문자/후행 점·공백 거부
+- `path_guard::tests` — 안전한 자식 디렉터리 준비/존재 디렉터리 경계 검증/상대 경로 검증, symlink 탈출 거부(Unix), Windows 예약어/제어문자/후행 점·공백 거부, 민감 경로 컴포넌트 판정
 - `commands::context::tests` — `read_path_for_context` 민감 파일 제외 및 프로젝트 밖 symlink 차단, `read_text_file` 민감 파일/symlink 거부
 - `commands::scip::tests` — `.lum_scip` 파일/symlink(Unix) 시 인덱스 미탐지·외부 미생성
 - `healing_dataset::tests` — export 경로 홈 하위·비민감·비탈출 검증

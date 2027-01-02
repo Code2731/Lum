@@ -347,10 +347,12 @@ fn is_allowed_test_command(cmd: &str) -> bool {
 fn tool_read_file(args: &Value) -> Result<Vec<Value>, String> {
     let path = require_string_arg(args, "path")?;
     let safe = scoped_existing(&path)?;
-    if let Some(name) = safe.file_name().and_then(|n| n.to_str()) {
-        if tauri_app_lib::path_guard::is_sensitive_file(name) {
-            return Err(format!("read_file 거부: 민감한 파일입니다: {name}"));
-        }
+    if tauri_app_lib::path_guard::has_sensitive_path_component(&safe) {
+        let name = safe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("(민감 파일)");
+        return Err(format!("read_file 거부: 민감한 파일입니다: {name}"));
     }
     let meta =
         std::fs::metadata(&safe).map_err(|e| format!("read_file failed for '{path}': {e}"))?;
@@ -412,10 +414,12 @@ fn tool_list_directory(args: &Value) -> Result<Vec<Value>, String> {
 fn tool_read_file_lines(args: &Value) -> Result<Vec<Value>, String> {
     let path = require_string_arg(args, "path")?;
     let safe = scoped_existing(&path)?;
-    if let Some(name) = safe.file_name().and_then(|n| n.to_str()) {
-        if tauri_app_lib::path_guard::is_sensitive_file(name) {
-            return Err(format!("read_file_lines 거부: 민감한 파일입니다: {name}"));
-        }
+    if tauri_app_lib::path_guard::has_sensitive_path_component(&safe) {
+        let name = safe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("(민감 파일)");
+        return Err(format!("read_file_lines 거부: 민감한 파일입니다: {name}"));
     }
     let meta = std::fs::metadata(&safe)
         .map_err(|e| format!("read_file_lines failed for '{path}': {e}"))?;
